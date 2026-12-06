@@ -10,13 +10,43 @@
         <p class="eyebrow">Small things, every day</p>
         <h1>Habits</h1>
     </div>
-    <button class="btn primary" @onclick="() => Editor.Open()"><Icon Name="plus" Size="16" /> New habit</button>
+    <div class="header-actions">
+        @if (_active.Count > 1)
+        {
+            <button class="btn @(_reordering ? "primary" : null)" @onclick="() => _reordering = !_reordering">
+                <Icon Name="@(_reordering ? "check" : "grip")" Size="16" /> @(_reordering ? "Done" : "Reorder")
+            </button>
+        }
+        @if (!_reordering)
+        {
+            <button class="btn primary" @onclick="() => Editor.Open()"><Icon Name="plus" Size="16" /> New habit</button>
+        }
+    </div>
 </header>
 
-<QuickAdd HabitMode />
+@if (!_reordering)
+{
+    <QuickAdd HabitMode />
+}
 
 <section class="card">
-    @if (Loaded && _active.Count == 0)
+    @if (_reordering)
+    {
+        <div class="rows">
+            @for (var i = 0; i < _active.Count; i++)
+            {
+                var index = i;
+                var habit = _active[i].Habit;
+                <div class="link-row reorder-row" @key="habit.Id">
+                    <span class="link-row-icon">@habit.Icon</span>
+                    <span class="link-row-text">@habit.Name</span>
+                    <button class="icon-btn" disabled="@(index == 0 || _saving)" @onclick="() => Move(index, -1)" aria-label="Move @habit.Name up"><Icon Name="arrow-up" /></button>
+                    <button class="icon-btn" disabled="@(index == _active.Count - 1 || _saving)" @onclick="() => Move(index, 1)" aria-label="Move @habit.Name down"><Icon Name="arrow-down" /></button>
+                </div>
+            }
+        </div>
+    }
+    else if (Loaded && _active.Count == 0)
     {
         <div class="empty-block">
             <p>Type a habit above, like <code>Gym every mon wed thu</code>, <code>Read 3x/week</code> or <code>Drink water 8x</code>.</p>
@@ -60,6 +90,30 @@
     private IReadOnlyList<HabitOverview> _active = [];
     private IReadOnlyList<Habit> _archived = [];
     private bool _showArchived;
+    private bool _reordering;
+    private bool _saving;
+
+    private async Task Move(int index, int direction)
+    {
+        var list = _active.ToList();
+        var target = index + direction;
+        if (target < 0 || target >= list.Count)
+        {
+            return;
+        }
+
+        (list[index], list[target]) = (list[target], list[index]);
+        _active = list; // move instantly, save in the background of the click
+        _saving = true;
+        try
+        {
+            await Habits.ReorderAsync(list.Select(h => h.Habit.Id).ToList());
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
 
     protected override async Task LoadAsync()
     {
