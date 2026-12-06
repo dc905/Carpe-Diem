@@ -1,0 +1,24 @@
+@page "/labels/{Name}"
+@inherits LiveComponent
+@inject ITaskService Tasks
+
+<PageTitle>@Name · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1><Icon Name="tag" Size="24" /> @Name</h1>
+        <p class="subtitle">@Format.Plural(_tasks.Count, "open task")</p>
+    </div>
+</header>
+
+<QuickAdd DefaultLabel="@Name" />
+
+<TaskList Items="_tasks" Today="Today" Empty="No open tasks with this label." />
+
+@code {
+    [Parameter] public string Name { get; set; } = string.Empty;
+
+    private IReadOnlyList<TodoTask> _tasks = [];
+
+    protected override void Load() => _tasks = Tasks.Query(new TaskQuery { Label = Name });
+}

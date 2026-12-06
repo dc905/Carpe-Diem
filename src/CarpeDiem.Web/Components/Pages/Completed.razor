@@ -1,0 +1,72 @@
+@page "/completed"
+@inherits LiveComponent
+@inject ITaskService Tasks
+
+<PageTitle>Completed · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Completed</h1>
+        <p class="subtitle">The last 30 days. Recurring tasks show every time you finished them.</p>
+    </div>
+</header>
+
+@if (_groups.Count == 0)
+{
+    <p class="empty-line">Nothing completed yet. It'll show up here.</p>
+}
+
+@foreach (var group in _groups)
+{
+    <section class="date-group">
+        <div class="section-header">
+            <h2>@Format.Due(group.Key, Today)</h2>
+            <span class="muted">@Format.Plural(group.Count(), "task")</span>
+        </div>
+        <div class="task-list">
+            @foreach (var item in group)
+            {
+                var task = _tasks.GetValueOrDefault(item.TaskId);
+                <div class="task done">
+                    @if (task is { IsCompleted: true })
+                    {
+                        <button class="task-check @Format.PriorityClass(task.Priority)" @onclick="() => Tasks.Reopen(task.Id)" aria-label="Reopen @item.Title" title="Reopen">
+                            <Icon Name="check" Size="12" />
+                        </button>
+                    }
+                    else
+                    {
+                        <span class="task-check" aria-hidden="true"><Icon Name="@(task is null ? "check" : "repeat")" Size="12" /></span>
+                    }
+                    <div class="task-body">
+                        <span class="task-title">@item.Title</span>
+                        <span class="task-meta">
+                            <span><Icon Name="clock" Size="13" /> @Format.Time(TimeOnly.FromDateTime(item.CompletedAt))</span>
+                            @if (item.ProjectId is { } pid && _projects.TryGetValue(pid, out var project))
+                            {
+                                <span class="project-tag"><span class="dot" style="background:@project.Color"></span> @project.Name</span>
+                            }
+                        </span>
+                    </div>
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private List<IGrouping<DateOnly, TaskCompletion>> _groups = [];
+    private Dictionary<Guid, TodoTask> _tasks = [];
+    private Dictionary<Guid, Project> _projects = [];
+
+    protected override void Load()
+    {
+        var since = Today.AddDays(-29).ToDateTime(TimeOnly.MinValue);
+        _groups = Tasks.GetCompletions(since)
+            .Reverse()
+            .GroupBy(c => DateOnly.FromDateTime(c.CompletedAt))
+            .ToList();
+        _tasks = Tasks.Query(new TaskQuery { IncludeCompleted = true, IncludeSubtasks = true }).ToDictionary(t => t.Id);
+        _projects = Tasks.GetProjects().ToDictionary(p => p.Id);
+    }
+}

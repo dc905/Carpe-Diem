@@ -442,3 +442,11 @@ h1:focus, h1:focus-visible { outline: none; }
 #blazor-error-ui .reload { color: var(--accent); margin-left: 8px; }
 
 .components-reconnect-show, .components-reconnect-failed, .components-reconnect-rejected { opacity: 1; }
+
+/* ------------------------------------------------------------ page extras */
+
+.header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.swatch.small { width: 18px; height: 18px; }
+.dot.big { width: 14px; height: 14px; margin: 0 12px 0 0; vertical-align: 0.15em; }
+.icon.danger { color: var(--bad); }
+span.task-check { cursor: default; }

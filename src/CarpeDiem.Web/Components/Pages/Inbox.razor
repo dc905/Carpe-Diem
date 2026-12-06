@@ -1,0 +1,22 @@
+@page "/inbox"
+@inherits LiveComponent
+@inject ITaskService Tasks
+
+<PageTitle>Inbox · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Inbox</h1>
+        <p class="subtitle">Tasks without a project. Sort them when you have a minute.</p>
+    </div>
+</header>
+
+<QuickAdd />
+
+<TaskList Items="_tasks" Today="Today" ShowProject="false" Empty="Inbox zero. Nice." />
+
+@code {
+    private IReadOnlyList<TodoTask> _tasks = [];
+
+    protected override void Load() => _tasks = Tasks.Query(new TaskQuery { InboxOnly = true });
+}

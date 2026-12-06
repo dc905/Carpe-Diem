@@ -1,0 +1,44 @@
+@page "/search"
+@inherits LiveComponent
+@inject ITaskService Tasks
+
+<PageTitle>Search · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Search</h1>
+        <p class="subtitle">@(string.IsNullOrWhiteSpace(Q) ? "Type in the search box." : $"Results for “{Q}”")</p>
+    </div>
+</header>
+
+@if (!string.IsNullOrWhiteSpace(Q))
+{
+    <TaskList Items="_open" Today="Today" Empty="No open tasks match." />
+
+    @if (_done.Count > 0)
+    {
+        <section class="section">
+            <div class="section-header"><h2>Completed</h2></div>
+            <TaskList Items="_done" Today="Today" />
+        </section>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Q { get; set; }
+
+    private IReadOnlyList<TodoTask> _open = [];
+    private IReadOnlyList<TodoTask> _done = [];
+
+    protected override void Load()
+    {
+        if (string.IsNullOrWhiteSpace(Q))
+        {
+            _open = _done = [];
+            return;
+        }
+
+        _open = Tasks.Query(new TaskQuery { Search = Q, IncludeSubtasks = true });
+        _done = Tasks.Query(new TaskQuery { Search = Q, OnlyCompleted = true, IncludeSubtasks = true }).Take(50).ToList();
+    }
+}

@@ -1,0 +1,65 @@
+@page "/upcoming"
+@inherits LiveComponent
+@inject ITaskService Tasks
+
+<PageTitle>Upcoming · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Upcoming</h1>
+        <p class="subtitle">The next two weeks.</p>
+    </div>
+</header>
+
+<QuickAdd />
+
+@if (_overdue.Count > 0)
+{
+    <section class="date-group">
+        <div class="section-header"><h2 class="overdue-title">Overdue</h2></div>
+        <TaskList Items="_overdue" Today="Today" />
+    </section>
+}
+
+@foreach (var (date, tasks) in _days)
+{
+    <section class="date-group">
+        <div class="section-header">
+            <h2>@Format.Due(date, Today) <span class="muted">@(date.DayNumber - Today.DayNumber is >= 2 and < 7 ? Format.Short(date) : date.ToString("dddd", CultureInfo.InvariantCulture))</span></h2>
+        </div>
+        <TaskList Items="tasks" Today="Today" ShowDate="false" Empty="Nothing planned." />
+    </section>
+}
+
+@if (_later.Count > 0)
+{
+    <section class="date-group">
+        <div class="section-header"><h2>Later</h2></div>
+        <TaskList Items="_later" Today="Today" />
+    </section>
+}
+
+@code {
+    private const int Days = 14;
+
+    private IReadOnlyList<TodoTask> _overdue = [];
+    private List<(DateOnly Date, IReadOnlyList<TodoTask> Tasks)> _days = [];
+    private IReadOnlyList<TodoTask> _later = [];
+
+    protected override void Load()
+    {
+        _overdue = Tasks.Query(new TaskQuery { DueTo = Today.AddDays(-1) });
+
+        // One query for the whole window, then bucket by day.
+        var window = Tasks.Query(new TaskQuery { DueFrom = Today, DueTo = Today.AddDays(Days - 1) })
+            .GroupBy(t => t.DueDate!.Value)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<TodoTask>)g.ToList());
+
+        _days = Enumerable.Range(0, Days)
+            .Select(i => Today.AddDays(i))
+            .Select(d => (d, window.TryGetValue(d, out var list) ? list : (IReadOnlyList<TodoTask>)[]))
+            .ToList();
+
+        _later = Tasks.Query(new TaskQuery { DueFrom = Today.AddDays(Days) });
+    }
+}

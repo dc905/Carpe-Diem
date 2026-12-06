@@ -1,0 +1,107 @@
+@page "/projects/{Id:guid}"
+@inherits LiveComponent
+@inject ITaskService Tasks
+@inject NavigationManager Nav
+
+@if (_project is null)
+{
+    <div class="empty">
+        <h1>Project not found</h1>
+        <p><a href="inbox">Go to the Inbox</a></p>
+    </div>
+}
+else
+{
+    <PageTitle>@_project.Name · Carpe Diem</PageTitle>
+
+    <header class="page-header">
+        <div>
+            @if (_renaming)
+            {
+                <form @onsubmit="Rename" @onsubmit:preventDefault>
+                    <input class="title-input" @bind="_name" aria-label="Project name" autofocus />
+                </form>
+            }
+            else
+            {
+                <h1><span class="dot big" style="background:@_project.Color"></span>@_project.Name</h1>
+            }
+            <p class="subtitle">@Format.Plural(_open.Count, "open task")@(_done > 0 ? $" · {_done} completed" : "")</p>
+        </div>
+        <div class="header-actions">
+            @foreach (var color in HabitPalette.Colors)
+            {
+                <button class="swatch small @(color == _project.Color ? "on" : null)" style="background:@color"
+                        @onclick="() => Recolor(color)" aria-label="Colour @color"></button>
+            }
+            <button class="icon-btn" @onclick="StartRename" aria-label="Rename project"><Icon Name="edit" /></button>
+            <button class="icon-btn" @onclick="Delete" aria-label="Delete project" title="@(_confirmDelete ? "Click again: tasks move to the Inbox" : "Delete project")">
+                <Icon Name="trash" Class="@(_confirmDelete ? "danger" : null)" />
+            </button>
+        </div>
+    </header>
+
+    <QuickAdd DefaultProjectId="_project.Id" />
+
+    <TaskList Items="_open" Today="Today" ShowProject="false" Empty="No open tasks in this project." />
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Project? _project;
+    private IReadOnlyList<TodoTask> _open = [];
+    private int _done;
+    private bool _renaming;
+    private bool _confirmDelete;
+    private string _name = string.Empty;
+
+    protected override void Load()
+    {
+        _project = Tasks.GetProject(Id);
+        if (_project is null)
+        {
+            return;
+        }
+
+        _open = Tasks.Query(new TaskQuery { ProjectId = Id });
+        _done = Tasks.Query(new TaskQuery { ProjectId = Id, OnlyCompleted = true }).Count;
+    }
+
+    private void StartRename()
+    {
+        _name = _project?.Name ?? string.Empty;
+        _renaming = true;
+    }
+
+    private void Rename()
+    {
+        _renaming = false;
+        if (_project is not null && !string.IsNullOrWhiteSpace(_name))
+        {
+            _project.Name = _name;
+            Tasks.UpdateProject(_project);
+        }
+    }
+
+    private void Recolor(string color)
+    {
+        if (_project is not null)
+        {
+            _project.Color = color;
+            Tasks.UpdateProject(_project);
+        }
+    }
+
+    private void Delete()
+    {
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            return;
+        }
+
+        Tasks.DeleteProject(Id);
+        Nav.NavigateTo("inbox");
+    }
+}
