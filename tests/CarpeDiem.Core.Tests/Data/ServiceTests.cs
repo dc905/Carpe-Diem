@@ -31,7 +31,7 @@ public sealed class TestDatabase : IDisposable
     public TestDatabase()
     {
         _connection.Open();
-        Factory = new Factory(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        Factory = new ContextFactory(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
         using var db = Factory.CreateDbContext();
         db.Database.EnsureCreated();
         db.Users.AddRange(new AppUser { Id = "alice", UserName = "alice@example.com" }, new AppUser { Id = "bob", UserName = "bob@example.com" });
@@ -44,7 +44,7 @@ public sealed class TestDatabase : IDisposable
 
     public void Dispose() => _connection.Dispose();
 
-    private sealed class Factory(DbContextOptions<AppDbContext> options) : IDbContextFactory<AppDbContext>
+    private sealed class ContextFactory(DbContextOptions<AppDbContext> options) : IDbContextFactory<AppDbContext>
     {
         public AppDbContext CreateDbContext() => new(options);
     }
