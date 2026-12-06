@@ -5,46 +5,50 @@
 
 <PageTitle>Habits · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">Small things, every day</p>
         <h1>Habits</h1>
-        <p class="subtitle">Small things, every day.</p>
     </div>
     <button class="btn primary" @onclick="() => Editor.Open()"><Icon Name="plus" Size="16" /> New habit</button>
 </header>
 
 <QuickAdd HabitMode />
 
-@if (_active.Count == 0)
-{
-    <div class="empty-card">
-        <p>Type a habit above, like <code>Gym every mon wed thu</code>, <code>Read 3x/week</code> or <code>Drink water 8x</code>.</p>
-    </div>
-}
-else
-{
-    <div class="habit-list">
-        @foreach (var (habit, status) in _active)
-        {
-            <HabitRow @key="habit.Id" Habit="habit" Status="status" Today="Today" ShowWeek />
-        }
-    </div>
-}
+<section class="card">
+    @if (Loaded && _active.Count == 0)
+    {
+        <div class="empty-block">
+            <p>Type a habit above, like <code>Gym every mon wed thu</code>, <code>Read 3x/week</code> or <code>Drink water 8x</code>.</p>
+        </div>
+    }
+    else
+    {
+        <div class="rows">
+            @foreach (var overview in _active)
+            {
+                <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Today" ShowWeek />
+            }
+        </div>
+    }
+</section>
 
 @if (_archived.Count > 0)
 {
-    <section class="section">
-        <button class="link-btn" @onclick="() => _showArchived = !_showArchived">
-            <Icon Name="archive" Size="16" /> @(_showArchived ? "Hide" : "Show") archived (@_archived.Count)
+    <section class="card subtle">
+        <button class="card-head as-button" @onclick="() => _showArchived = !_showArchived" aria-expanded="@_showArchived">
+            <h2>Archived</h2>
+            <span class="muted">@_archived.Count <Icon Name="chevron-right" Size="16" Class="@(_showArchived ? "rotate" : null)" /></span>
         </button>
         @if (_showArchived)
         {
-            <div class="archived-list">
+            <div class="rows">
                 @foreach (var habit in _archived)
                 {
-                    <a class="archived-item" href="@($"habits/{habit.Id}")">
-                        <span>@habit.Icon</span> @habit.Name
-                        <span class="muted">best streak @habit.Stats.BestStreak</span>
+                    <a class="link-row" href="@($"habits/{habit.Id}")">
+                        <span class="link-row-icon">@habit.Icon</span>
+                        <span class="link-row-text">@habit.Name</span>
+                        <span class="muted">Best streak @habit.BestStreak</span>
                     </a>
                 }
             </div>
@@ -53,14 +57,14 @@ else
 }
 
 @code {
-    private List<(Habit Habit, HabitStatus Status)> _active = [];
-    private List<Habit> _archived = [];
+    private IReadOnlyList<HabitOverview> _active = [];
+    private IReadOnlyList<Habit> _archived = [];
     private bool _showArchived;
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
-        var all = Habits.GetHabits(includeArchived: true);
-        _active = all.Where(h => !h.IsArchived).Select(h => (h, Habits.GetStatus(h, Today))).ToList();
-        _archived = all.Where(h => h.IsArchived).ToList();
+        var all = await Habits.GetOverviewAsync(Today, includeArchived: true);
+        _active = all.Where(h => !h.Habit.IsArchived).ToList();
+        _archived = all.Where(h => h.Habit.IsArchived).Select(h => h.Habit).ToList();
     }
 }

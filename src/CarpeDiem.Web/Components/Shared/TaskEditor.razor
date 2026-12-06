@@ -10,7 +10,7 @@
         <ChildContent>
             @if (_parent is not null)
             {
-                <button class="link-btn back" @onclick="() => State.Open(_parent.Id)">
+                <button class="link-btn back" @onclick="() => OpenOther(_parent.Id)">
                     <Icon Name="chevron-left" Size="16" /> @_parent.Title
                 </button>
             }
@@ -82,15 +82,15 @@
             </section>
         </ChildContent>
         <Footer>
-            <button class="btn danger ghost" @onclick="Delete">
+            <button class="btn danger ghost" @onclick="Delete" disabled="@_busy">
                 <Icon Name="trash" Size="16" /> @(_confirmDelete ? "Click again to delete" : "Delete")
             </button>
             <span class="spacer"></span>
             @if (!_draft.IsCompleted)
             {
-                <button class="btn" @onclick="CompleteTask"><Icon Name="check" Size="16" /> Complete</button>
+                <button class="btn" @onclick="CompleteTask" disabled="@_busy"><Icon Name="check" Size="16" /> Complete</button>
             }
-            <button class="btn primary" @onclick="SaveAndClose">Done</button>
+            <button class="btn primary" @onclick="SaveAndClose" disabled="@_busy">Done</button>
         </Footer>
     </Modal>
 }
@@ -105,6 +105,7 @@
     private bool _repeatError;
     private string _newSubtask = string.Empty;
     private bool _confirmDelete;
+    private bool _busy;
 
     private string ProjectValue
     {
@@ -134,41 +135,41 @@
         Notifier.Changed += OnDataChanged;
     }
 
-    private void OnStateChanged() => _ = InvokeAsync(() =>
+    private void OnStateChanged() => _ = InvokeAsync(async () =>
     {
         _confirmDelete = false;
         _newSubtask = string.Empty;
-        _draft = State.TaskId is { } id ? Tasks.Get(id) : null;
+        _draft = State.TaskId is { } id ? await Tasks.GetAsync(id) : null;
         if (_draft is not null)
         {
-            _projects = Tasks.GetProjects();
-            _parent = _draft.ParentId is { } parentId ? Tasks.Get(parentId) : null;
+            _projects = await Tasks.GetProjectsAsync();
+            _parent = _draft.ParentId is { } parentId ? await Tasks.GetAsync(parentId) : null;
             _repeatText = _draft.Recurrence?.Describe() ?? string.Empty;
             ParseRepeat();
-            LoadSubtasks();
+            await LoadSubtasksAsync();
         }
 
         StateHasChanged();
     });
 
-    private void OnDataChanged() => _ = InvokeAsync(() =>
+    private void OnDataChanged() => _ = InvokeAsync(async () =>
     {
-        if (_draft is null)
+        if (_draft is null || _busy)
         {
             return;
         }
 
-        if (Tasks.Get(_draft.Id) is null)
+        if (await Tasks.GetAsync(_draft.Id) is null)
         {
             State.Close(); // deleted elsewhere
             return;
         }
 
-        LoadSubtasks();
+        await LoadSubtasksAsync();
         StateHasChanged();
     });
 
-    private void LoadSubtasks() => _subtasks = _draft is null ? [] : Tasks.GetSubtasks(_draft.Id);
+    private async Task LoadSubtasksAsync() => _subtasks = _draft is null ? [] : await Tasks.GetSubtasksAsync(_draft.Id);
 
     private void ParseRepeat()
     {
@@ -197,9 +198,9 @@
         return rule;
     }
 
-    private bool Save()
+    private async Task<bool> SaveAsync()
     {
-        if (_draft is null || string.IsNullOrWhiteSpace(_draft.Title) || Tasks.Get(_draft.Id) is null)
+        if (_draft is null || string.IsNullOrWhiteSpace(_draft.Title))
         {
             return false;
         }
@@ -207,34 +208,49 @@
         if (!_repeatError)
         {
             _draft.Recurrence = string.IsNullOrWhiteSpace(_repeatText) ? null : Parse(_repeatText);
-            if (_draft.Recurrence is not null && _draft.DueDate is null)
-            {
-                _draft.DueDate = _draft.Recurrence.FirstOnOrAfter(Clock.Today);
-            }
         }
 
-        Tasks.Update(_draft);
-        return true;
-    }
-
-    private void SaveAndClose()
-    {
-        Save();
-        State.Close();
-    }
-
-    private void CompleteTask()
-    {
-        if (_draft is null || !Save())
+        try
         {
-            return;
+            await Tasks.UpdateAsync(_draft);
+            return true;
         }
-
-        Tasks.Complete(_draft.Id, Clock.Now, Clock.Today);
-        State.Close();
+        catch (KeyNotFoundException)
+        {
+            return false; // deleted elsewhere
+        }
     }
 
-    private void Delete()
+    private async Task Run(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task SaveAndClose() => Run(async () =>
+    {
+        await SaveAsync();
+        State.Close();
+    });
+
+    private Task CompleteTask() => Run(async () =>
+    {
+        if (_draft is not null && await SaveAsync())
+        {
+            await Tasks.CompleteAsync(_draft.Id);
+        }
+
+        State.Close();
+    });
+
+    private Task Delete() => Run(async () =>
     {
         if (_draft is null)
         {
@@ -248,7 +264,7 @@
         }
 
         var parent = _parent;
-        Tasks.Delete(_draft.Id);
+        await Tasks.DeleteAsync(_draft.Id);
         if (parent is not null)
         {
             State.Open(parent.Id);
@@ -257,27 +273,19 @@
         {
             State.Close();
         }
-    }
+    });
 
-    private void ToggleSub(TodoTask sub)
-    {
-        if (sub.IsCompleted)
-        {
-            Tasks.Reopen(sub.Id);
-        }
-        else
-        {
-            Tasks.Complete(sub.Id, Clock.Now, Clock.Today);
-        }
-    }
+    private Task ToggleSub(TodoTask sub) => sub.IsCompleted ? Tasks.ReopenAsync(sub.Id) : Tasks.CompleteAsync(sub.Id);
 
-    private void OpenSub(Guid id)
+    private Task OpenSub(Guid id) => OpenOther(id);
+
+    private Task OpenOther(Guid id) => Run(async () =>
     {
-        Save();
+        await SaveAsync();
         State.Open(id);
-    }
+    });
 
-    private void AddSubtask()
+    private Task AddSubtask() => Run(async () =>
     {
         if (_draft is null || string.IsNullOrWhiteSpace(_newSubtask))
         {
@@ -285,7 +293,8 @@
         }
 
         var parsed = QuickAddParser.ParseTask(_newSubtask, Clock.Today);
-        Tasks.Add(new TodoTask
+        _newSubtask = string.Empty;
+        await Tasks.AddAsync(new TodoTask
         {
             Title = parsed.Title,
             ParentId = _draft.Id,
@@ -294,8 +303,8 @@
             Priority = parsed.Priority ?? Priority.P4,
             Labels = parsed.Labels.ToList(),
         });
-        _newSubtask = string.Empty;
-    }
+        await LoadSubtasksAsync();
+    });
 
     public void Dispose()
     {

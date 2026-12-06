@@ -1,0 +1,43 @@
+@inject ICurrentUser User
+
+<div class="account-menu">
+    <button class="avatar" @onclick="() => _open = !_open" aria-haspopup="menu" aria-expanded="@_open" aria-label="Account">
+        @Initials
+    </button>
+    @if (_open)
+    {
+        <div class="menu-scrim" @onclick="() => _open = false"></div>
+        <div class="menu" role="menu">
+            <div class="menu-head">
+                <strong>@(Current?.DisplayName ?? "Your account")</strong>
+                <span>@Current?.Email</span>
+            </div>
+            <a class="menu-item" href="settings" role="menuitem" @onclick="() => _open = false"><Icon Name="settings" Size="18" /> Settings</a>
+            <form action="account/logout" method="post" data-enhance="false">
+                <AntiforgeryToken />
+                <button class="menu-item" type="submit" role="menuitem"><Icon Name="logout" Size="18" /> Sign out</button>
+            </form>
+        </div>
+    }
+</div>
+
+@code {
+    private bool _open;
+
+    private CurrentUser? Current => User as CurrentUser;
+
+    private string Initials
+    {
+        get
+        {
+            var name = Current?.DisplayName ?? Current?.Email ?? "?";
+            var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length switch
+            {
+                0 => "?",
+                1 => parts[0][..1].ToUpperInvariant(),
+                _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant(),
+            };
+        }
+    }
+}

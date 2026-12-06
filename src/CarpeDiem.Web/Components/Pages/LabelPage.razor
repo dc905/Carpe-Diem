@@ -4,21 +4,27 @@
 
 <PageTitle>@Name · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
-        <h1><Icon Name="tag" Size="24" /> @Name</h1>
-        <p class="subtitle">@Format.Plural(_tasks.Count, "open task")</p>
+        <p class="eyebrow">Label · @Format.Plural(_tasks.Count, "open task")</p>
+        <h1>@Name</h1>
     </div>
 </header>
 
+<TasksNav />
 <QuickAdd DefaultLabel="@Name" />
 
-<TaskList Items="_tasks" Today="Today" Empty="No open tasks with this label." />
+<section class="card">
+    @if (Loaded)
+    {
+        <TaskList Items="_tasks" Today="Today" Empty="No open tasks with this label." />
+    }
+</section>
 
 @code {
     [Parameter] public string Name { get; set; } = string.Empty;
 
     private IReadOnlyList<TodoTask> _tasks = [];
 
-    protected override void Load() => _tasks = Tasks.Query(new TaskQuery { Label = Name });
+    protected override async Task LoadAsync() => _tasks = await Tasks.QueryAsync(new TaskQuery { Label = Name });
 }

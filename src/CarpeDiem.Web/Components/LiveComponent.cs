@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.Components;
 namespace CarpeDiem.Web.Components;
 
 /// <summary>
-/// Base class for views that show stored data. It reloads whenever the data changes anywhere
-/// (another tab, the quick-add bar, the editor), so every open view stays in sync.
+/// Base class for views that show stored data. It reloads whenever the signed-in user's data changes
+/// anywhere (another tab, another device, the quick-add bar, the editor), so every open view stays in sync.
 /// </summary>
 public abstract class LiveComponent : ComponentBase, IDisposable
 {
@@ -17,21 +17,25 @@ public abstract class LiveComponent : ComponentBase, IDisposable
 
     protected DateOnly Today { get; private set; }
 
+    /// <summary>False until the first load finishes, so empty states don't flash.</summary>
+    protected bool Loaded { get; private set; }
+
     /// <summary>Reads whatever the view needs from the services.</summary>
-    protected abstract void Load();
+    protected abstract Task LoadAsync();
 
     protected override void OnInitialized() => Notifier.Changed += OnDataChanged;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         Today = Clock.Today;
-        Load();
+        await LoadAsync();
+        Loaded = true;
     }
 
-    private void OnDataChanged() => _ = InvokeAsync(() =>
+    private void OnDataChanged() => _ = InvokeAsync(async () =>
     {
         Today = Clock.Today;
-        Load();
+        await LoadAsync();
         StateHasChanged();
     });
 

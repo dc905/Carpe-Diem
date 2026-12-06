@@ -4,22 +4,24 @@
 
 <PageTitle>Completed · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">Tasks · last 30 days</p>
         <h1>Completed</h1>
-        <p class="subtitle">The last 30 days. Recurring tasks show every time you finished them.</p>
     </div>
 </header>
 
-@if (_groups.Count == 0)
+<TasksNav />
+
+@if (Loaded && _groups.Count == 0)
 {
-    <p class="empty-line">Nothing completed yet. It'll show up here.</p>
+    <section class="card"><p class="empty-line">Nothing completed yet. It'll show up here.</p></section>
 }
 
 @foreach (var group in _groups)
 {
-    <section class="date-group">
-        <div class="section-header">
+    <section class="card">
+        <div class="card-head">
             <h2>@Format.Due(group.Key, Today)</h2>
             <span class="muted">@Format.Plural(group.Count(), "task")</span>
         </div>
@@ -30,7 +32,7 @@
                 <div class="task done">
                     @if (task is { IsCompleted: true })
                     {
-                        <button class="task-check @Format.PriorityClass(task.Priority)" @onclick="() => Tasks.Reopen(task.Id)" aria-label="Reopen @item.Title" title="Reopen">
+                        <button class="task-check @Format.PriorityClass(task.Priority)" @onclick="() => Tasks.ReopenAsync(task.Id)" aria-label="Reopen @item.Title" title="Reopen">
                             <Icon Name="check" Size="12" />
                         </button>
                     }
@@ -41,7 +43,7 @@
                     <div class="task-body">
                         <span class="task-title">@item.Title</span>
                         <span class="task-meta">
-                            <span><Icon Name="clock" Size="13" /> @Format.Time(TimeOnly.FromDateTime(item.CompletedAt))</span>
+                            <span><Icon Name="clock" Size="13" /> @Format.Time(TimeOnly.FromDateTime(Clock.ToLocal(item.CompletedAt)))</span>
                             @if (item.ProjectId is { } pid && _projects.TryGetValue(pid, out var project))
                             {
                                 <span class="project-tag"><span class="dot" style="background:@project.Color"></span> @project.Name</span>
@@ -59,14 +61,17 @@
     private Dictionary<Guid, TodoTask> _tasks = [];
     private Dictionary<Guid, Project> _projects = [];
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
-        var since = Today.AddDays(-29).ToDateTime(TimeOnly.MinValue);
-        _groups = Tasks.GetCompletions(since)
+        var completions = await Tasks.GetCompletionsAsync(Clock.StartOfDayUtc(Today.AddDays(-29)));
+        _groups = completions
             .Reverse()
-            .GroupBy(c => DateOnly.FromDateTime(c.CompletedAt))
+            .GroupBy(c => DateOnly.FromDateTime(Clock.ToLocal(c.CompletedAt)))
             .ToList();
-        _tasks = Tasks.Query(new TaskQuery { IncludeCompleted = true, IncludeSubtasks = true }).ToDictionary(t => t.Id);
-        _projects = Tasks.GetProjects().ToDictionary(p => p.Id);
+
+        var completed = await Tasks.QueryAsync(new TaskQuery { OnlyCompleted = true, IncludeSubtasks = true });
+        var recurring = await Tasks.QueryAsync(new TaskQuery { IncludeSubtasks = true });
+        _tasks = completed.Concat(recurring).DistinctBy(t => t.Id).ToDictionary(t => t.Id);
+        _projects = (await Tasks.GetProjectsAsync()).ToDictionary(p => p.Id);
     }
 }

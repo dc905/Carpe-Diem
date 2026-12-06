@@ -4,41 +4,45 @@
 
 <PageTitle>Upcoming · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">Tasks</p>
         <h1>Upcoming</h1>
-        <p class="subtitle">The next two weeks.</p>
     </div>
 </header>
 
+<TasksNav />
 <QuickAdd />
 
 @if (_overdue.Count > 0)
 {
-    <section class="date-group">
-        <div class="section-header"><h2 class="overdue-title">Overdue</h2></div>
+    <section class="card">
+        <div class="card-head"><h2 class="overdue-title">Overdue</h2></div>
         <TaskList Items="_overdue" Today="Today" />
     </section>
 }
 
-@foreach (var (date, tasks) in _days)
-{
-    <section class="date-group @(tasks.Count == 0 ? "empty-day" : null)">
-        <div class="section-header">
-            <h2>@Format.Due(date, Today) <span class="muted">@(date.DayNumber - Today.DayNumber is >= 2 and < 7 ? Format.Short(date) : date.ToString("dddd", CultureInfo.InvariantCulture))</span></h2>
-            @if (tasks.Count == 0)
-            {
-                <span class="muted">Free</span>
-            }
+<section class="card">
+    @foreach (var (date, tasks) in _days)
+    {
+        <div class="day-group @(tasks.Count == 0 ? "free" : null)">
+            <div class="day-head">
+                <h2>@Format.Due(date, Today)</h2>
+                <span class="muted">@(date.DayNumber - Today.DayNumber is >= 2 and < 7 ? Format.Short(date) : date.ToString("ddd", CultureInfo.InvariantCulture))</span>
+                @if (tasks.Count == 0)
+                {
+                    <span class="muted free-label">Free</span>
+                }
+            </div>
+            <TaskList Items="tasks" Today="Today" ShowDate="false" />
         </div>
-        <TaskList Items="tasks" Today="Today" ShowDate="false" />
-    </section>
-}
+    }
+</section>
 
 @if (_later.Count > 0)
 {
-    <section class="date-group">
-        <div class="section-header"><h2>Later</h2></div>
+    <section class="card">
+        <div class="card-head"><h2>Later</h2></div>
         <TaskList Items="_later" Today="Today" />
     </section>
 }
@@ -50,12 +54,16 @@
     private List<(DateOnly Date, IReadOnlyList<TodoTask> Tasks)> _days = [];
     private IReadOnlyList<TodoTask> _later = [];
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
-        _overdue = Tasks.Query(new TaskQuery { DueTo = Today.AddDays(-1) });
+        // One query for everything dated, then split in memory.
+        var dated = await Tasks.QueryAsync(new TaskQuery { DueFrom = DateOnly.MinValue });
+        var end = Today.AddDays(Days - 1);
 
-        // One query for the whole window, then bucket by day.
-        var window = Tasks.Query(new TaskQuery { DueFrom = Today, DueTo = Today.AddDays(Days - 1) })
+        _overdue = dated.Where(t => t.DueDate < Today).ToList();
+        _later = dated.Where(t => t.DueDate > end).ToList();
+
+        var window = dated.Where(t => t.DueDate >= Today && t.DueDate <= end)
             .GroupBy(t => t.DueDate!.Value)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<TodoTask>)g.ToList());
 
@@ -63,7 +71,5 @@
             .Select(i => Today.AddDays(i))
             .Select(d => (d, window.TryGetValue(d, out var list) ? list : (IReadOnlyList<TodoTask>)[]))
             .ToList();
-
-        _later = Tasks.Query(new TaskQuery { DueFrom = Today.AddDays(Days) });
     }
 }

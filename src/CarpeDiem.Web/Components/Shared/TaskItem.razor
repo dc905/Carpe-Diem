@@ -1,9 +1,8 @@
 @inject ITaskService Tasks
 @inject TaskEditorState Editor
-@inject IClock Clock
 
 <div class="task @(Item.IsCompleted ? "done" : null) @(_leaving ? "leaving" : null)">
-    <button class="task-check @Format.PriorityClass(Item.Priority)" @onclick="Toggle"
+    <button class="task-check @Format.PriorityClass(Item.Priority)" @onclick="Toggle" disabled="@_leaving"
             aria-label="@(Item.IsCompleted ? $"Reopen {Item.Title}" : $"Complete {Item.Title}")">
         <Icon Name="check" Size="12" />
     </button>
@@ -17,9 +16,7 @@
         <span class="task-meta">
             @if (ShowDate && Item.DueDate is { } due)
             {
-                <span class="due @Format.DueClass(due, Today)">
-                    <Icon Name="calendar" Size="13" /> @Format.Due(due, Today)
-                </span>
+                <span class="due @Format.DueClass(due, Today)"><Icon Name="calendar" Size="13" /> @Format.Due(due, Today)</span>
             }
             @if (Item.DueTime is { } time)
             {
@@ -46,7 +43,7 @@
                     }
                     else
                     {
-                        <Icon Name="inbox" Size="13" /> <text>Inbox</text>
+                        <text>Inbox</text>
                     }
                 </span>
             }
@@ -68,15 +65,14 @@
     {
         if (Item.IsCompleted)
         {
-            Tasks.Reopen(Item.Id);
+            await Tasks.ReopenAsync(Item.Id);
             return;
         }
 
-        // Let the check animation play before the task leaves the list.
+        // Let the check animation play while the save happens.
         _leaving = true;
         StateHasChanged();
-        await System.Threading.Tasks.Task.Delay(250);
-        Tasks.Complete(Item.Id, Clock.Now, Clock.Today);
+        await Task.WhenAll(Tasks.CompleteAsync(Item.Id), Task.Delay(250));
         _leaving = false;
     }
 }

@@ -4,19 +4,25 @@
 
 <PageTitle>Inbox · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">Tasks</p>
         <h1>Inbox</h1>
-        <p class="subtitle">Tasks without a project. Sort them when you have a minute.</p>
     </div>
 </header>
 
+<TasksNav />
 <QuickAdd />
 
-<TaskList Items="_tasks" Today="Today" ShowProject="false" Empty="Inbox zero. Nice." />
+<section class="card">
+    @if (Loaded)
+    {
+        <TaskList Items="_tasks" Today="Today" ShowProject="false" Empty="Inbox zero. Nice." />
+    }
+</section>
 
 @code {
     private IReadOnlyList<TodoTask> _tasks = [];
 
-    protected override void Load() => _tasks = Tasks.Query(new TaskQuery { InboxOnly = true });
+    protected override async Task LoadAsync() => _tasks = await Tasks.QueryAsync(new TaskQuery { InboxOnly = true });
 }

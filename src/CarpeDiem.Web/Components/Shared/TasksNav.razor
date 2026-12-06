@@ -1,0 +1,79 @@
+@inherits LiveComponent
+@inject ITaskService Tasks
+@inject NavigationManager Nav
+
+@* Secondary navigation for the Tasks section: views, projects and labels as pills. *@
+<div class="tasks-nav">
+    <form class="search-field" @onsubmit="Search" @onsubmit:preventDefault role="search">
+        <Icon Name="search" Size="16" />
+        <input type="search" placeholder="Search tasks" @bind="_search" aria-label="Search tasks" />
+    </form>
+
+    <div class="pills" role="navigation" aria-label="Task views">
+        <NavLink class="pill" href="inbox">Inbox @if (_counts?.Inbox > 0) { <span class="pill-count">@_counts.Inbox</span> }</NavLink>
+        <NavLink class="pill" href="upcoming">Upcoming</NavLink>
+        <NavLink class="pill" href="completed">Completed</NavLink>
+        @foreach (var project in _projects)
+        {
+            <NavLink class="pill" href="@($"projects/{project.Id}")">
+                <span class="dot" style="background:@project.Color"></span>@project.Name
+                @if (_counts?.ByProject.GetValueOrDefault(project.Id) is > 0 and var n)
+                {
+                    <span class="pill-count">@n</span>
+                }
+            </NavLink>
+        }
+        @foreach (var label in _labels)
+        {
+            <NavLink class="pill" href="@($"labels/{Uri.EscapeDataString(label)}")"><Icon Name="tag" Size="13" /> @label</NavLink>
+        }
+        @if (_adding)
+        {
+            <form class="pill-form" @onsubmit="AddProject" @onsubmit:preventDefault>
+                <input @bind="_newProject" placeholder="Project name" aria-label="Project name" autofocus @onblur="() => _adding = false" />
+            </form>
+        }
+        else
+        {
+            <button class="pill ghost" @onclick="() => _adding = true"><Icon Name="plus" Size="14" /> Project</button>
+        }
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<Project> _projects = [];
+    private IReadOnlyList<string> _labels = [];
+    private TaskCounts? _counts;
+    private bool _adding;
+    private string _newProject = string.Empty;
+    private string _search = string.Empty;
+
+    protected override async Task LoadAsync()
+    {
+        _projects = await Tasks.GetProjectsAsync();
+        _labels = await Tasks.GetLabelsAsync();
+        _counts = await Tasks.GetCountsAsync(Today);
+    }
+
+    private async Task AddProject()
+    {
+        if (string.IsNullOrWhiteSpace(_newProject))
+        {
+            _adding = false;
+            return;
+        }
+
+        var project = await Tasks.FindProjectAsync(_newProject) ?? await Tasks.AddProjectAsync(_newProject);
+        _newProject = string.Empty;
+        _adding = false;
+        Nav.NavigateTo($"projects/{project.Id}");
+    }
+
+    private void Search()
+    {
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            Nav.NavigateTo($"search?q={Uri.EscapeDataString(_search.Trim())}");
+        }
+    }
+}

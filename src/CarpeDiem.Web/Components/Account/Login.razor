@@ -1,0 +1,92 @@
+@page "/account/login"
+@layout AuthLayout
+@using System.ComponentModel.DataAnnotations
+@using CarpeDiem.Data
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<AppUser> SignIn
+@inject UserManager<AppUser> Users
+@inject NavigationManager Nav
+
+<PageTitle>Sign in · Carpe Diem</PageTitle>
+
+<h1>Welcome back</h1>
+<p class="auth-lead">Sign in to pick up your streaks.</p>
+
+@if (Message is not null)
+{
+    <p class="form-alert" role="alert">@Message</p>
+}
+
+<ExternalButtons ReturnUrl="@ReturnUrl" />
+
+<EditForm Model="Input" method="post" OnValidSubmit="SignInAsync" FormName="login" class="auth-form">
+    <DataAnnotationsValidator />
+    <label>
+        <span>Email</span>
+        <InputText @bind-Value="Input.Email" type="email" autocomplete="username" placeholder="you@example.com" />
+        <ValidationMessage For="() => Input.Email" />
+    </label>
+    <label>
+        <span>Password</span>
+        <InputText @bind-Value="Input.Password" type="password" autocomplete="current-password" placeholder="Your password" />
+        <ValidationMessage For="() => Input.Password" />
+    </label>
+    <label class="check">
+        <InputCheckbox @bind-Value="Input.RememberMe" />
+        <span>Keep me signed in</span>
+    </label>
+    <button type="submit" class="btn primary block">Sign in</button>
+</EditForm>
+
+<p class="auth-switch">New here? <a href="@($"account/register{(string.IsNullOrEmpty(ReturnUrl) ? "" : $"?returnUrl={Uri.EscapeDataString(ReturnUrl)}")}")">Create an account</a></p>
+
+@code {
+    [SupplyParameterFromForm] private LoginInput Input { get; set; } = new();
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] private string? Error { get; set; }
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    private string? _failure;
+
+    private string? Message => _failure ?? Error switch
+    {
+        "external" => "That sign-in didn't go through. Please try again.",
+        "no-email" => "We couldn't get an email address from that account.",
+        "locked" => "Too many attempts. Try again in a few minutes.",
+        "deleted" => "Your account and data were deleted.",
+        _ => null,
+    };
+
+    private async Task SignInAsync()
+    {
+        var user = await Users.FindByEmailAsync(Input.Email.Trim());
+        if (user is null)
+        {
+            _failure = "That email and password don't match.";
+            return;
+        }
+
+        var result = await SignIn.PasswordSignInAsync(user, Input.Password, Input.RememberMe, lockoutOnFailure: true);
+        if (result.Succeeded)
+        {
+            Nav.NavigateTo(AccountEndpoints.SafeReturnUrl(ReturnUrl).TrimStart('~'), forceLoad: true);
+            return;
+        }
+
+        _failure = result.IsLockedOut
+            ? "Too many attempts. Try again in a few minutes."
+            : "That email and password don't match.";
+    }
+
+    private sealed class LoginInput
+    {
+        [Required(ErrorMessage = "Enter your email.")]
+        [EmailAddress(ErrorMessage = "That doesn't look like an email.")]
+        public string Email { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Enter your password.")]
+        public string Password { get; set; } = string.Empty;
+
+        public bool RememberMe { get; set; } = true;
+    }
+}

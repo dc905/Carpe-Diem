@@ -3,7 +3,11 @@
 @inject ITaskService Tasks
 @inject NavigationManager Nav
 
-@if (_project is null)
+@if (!Loaded)
+{
+    <div class="loading" aria-busy="true"></div>
+}
+else if (_project is null)
 {
     <div class="empty">
         <h1>Project not found</h1>
@@ -14,8 +18,9 @@ else
 {
     <PageTitle>@_project.Name · Carpe Diem</PageTitle>
 
-    <header class="page-header">
+    <header class="page-head">
         <div>
+            <p class="eyebrow">Project · @Format.Plural(_open.Count, "open task")@(_done > 0 ? $" · {_done} done" : "")</p>
             @if (_renaming)
             {
                 <form @onsubmit="Rename" @onsubmit:preventDefault>
@@ -26,24 +31,35 @@ else
             {
                 <h1><span class="dot big" style="background:@_project.Color"></span>@_project.Name</h1>
             }
-            <p class="subtitle">@Format.Plural(_open.Count, "open task")@(_done > 0 ? $" · {_done} completed" : "")</p>
         </div>
         <div class="header-actions">
-            @foreach (var color in HabitPalette.Colors)
-            {
-                <button class="swatch small @(color == _project.Color ? "on" : null)" style="background:@color"
-                        @onclick="() => Recolor(color)" aria-label="Colour @color"></button>
-            }
             <button class="icon-btn" @onclick="StartRename" aria-label="Rename project"><Icon Name="edit" /></button>
-            <button class="icon-btn" @onclick="Delete" aria-label="Delete project" title="@(_confirmDelete ? "Click again: tasks move to the Inbox" : "Delete project")">
-                <Icon Name="trash" Class="@(_confirmDelete ? "danger" : null)" />
+            <button class="icon-btn @(_confirmDelete ? "danger" : null)" @onclick="Delete" aria-label="Delete project"
+                    title="@(_confirmDelete ? "Click again: tasks move to the Inbox" : "Delete project")">
+                <Icon Name="trash" />
             </button>
         </div>
     </header>
 
+    <div class="swatches" role="group" aria-label="Project colour">
+        @foreach (var color in HabitPalette.Colors)
+        {
+            <button class="swatch small @(color == _project.Color ? "on" : null)" style="background:@color"
+                    @onclick="() => Recolor(color)" aria-label="Colour @color"></button>
+        }
+    </div>
+
+    <TasksNav />
     <QuickAdd DefaultProjectId="_project.Id" />
 
-    <TaskList Items="_open" Today="Today" ShowProject="false" Empty="No open tasks in this project." />
+    <section class="card">
+        <TaskList Items="_open" Today="Today" ShowProject="false" Empty="No open tasks in this project." />
+    </section>
+
+    @if (_confirmDelete)
+    {
+        <p class="muted center">Click the bin again to delete this project. Its tasks move to the Inbox.</p>
+    }
 }
 
 @code {
@@ -56,16 +72,16 @@ else
     private bool _confirmDelete;
     private string _name = string.Empty;
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
-        _project = Tasks.GetProject(Id);
+        _project = await Tasks.GetProjectAsync(Id);
         if (_project is null)
         {
             return;
         }
 
-        _open = Tasks.Query(new TaskQuery { ProjectId = Id });
-        _done = Tasks.Query(new TaskQuery { ProjectId = Id, OnlyCompleted = true }).Count;
+        _open = await Tasks.QueryAsync(new TaskQuery { ProjectId = Id });
+        _done = (await Tasks.QueryAsync(new TaskQuery { ProjectId = Id, OnlyCompleted = true })).Count;
     }
 
     private void StartRename()
@@ -74,26 +90,26 @@ else
         _renaming = true;
     }
 
-    private void Rename()
+    private async Task Rename()
     {
         _renaming = false;
         if (_project is not null && !string.IsNullOrWhiteSpace(_name))
         {
             _project.Name = _name;
-            Tasks.UpdateProject(_project);
+            await Tasks.UpdateProjectAsync(_project);
         }
     }
 
-    private void Recolor(string color)
+    private async Task Recolor(string color)
     {
         if (_project is not null)
         {
             _project.Color = color;
-            Tasks.UpdateProject(_project);
+            await Tasks.UpdateProjectAsync(_project);
         }
     }
 
-    private void Delete()
+    private async Task Delete()
     {
         if (!_confirmDelete)
         {
@@ -101,7 +117,7 @@ else
             return;
         }
 
-        Tasks.DeleteProject(Id);
+        await Tasks.DeleteProjectAsync(Id);
         Nav.NavigateTo("inbox");
     }
 }

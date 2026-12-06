@@ -3,7 +3,11 @@
 @inject IHabitService Habits
 @inject HabitEditorState Editor
 
-@if (_habit is null || _summary is null || _status is null)
+@if (!Loaded)
+{
+    <div class="loading" aria-busy="true"></div>
+}
+else if (_overview is null || _summary is null)
 {
     <div class="empty">
         <h1>Habit not found</h1>
@@ -12,84 +16,87 @@
 }
 else
 {
-    <PageTitle>@_habit.Name · Carpe Diem</PageTitle>
+    var habit = _overview.Habit;
+    var status = _overview.Status;
 
-    <a class="link-btn back" href="habits"><Icon Name="chevron-left" Size="16" /> Habits</a>
+    <PageTitle>@habit.Name · Carpe Diem</PageTitle>
 
-    <header class="page-header habit-header" style="--habit:@_habit.Color">
+    <a class="back-link" href="habits"><Icon Name="chevron-left" Size="16" /> Habits</a>
+
+    <header class="page-head" style="--habit:@habit.Color">
         <div class="habit-title">
-            <span class="habit-badge">@_habit.Icon</span>
+            <span class="habit-badge">@habit.Icon</span>
             <div>
-                <h1>@_habit.Name</h1>
-                <p class="subtitle">
-                    @_habit.Schedule.Describe() · since @Format.Short(_habit.StartDate)@(_habit.StartDate.Year != Today.Year ? $", {_habit.StartDate.Year}" : "")
-                    @if (_habit.IsArchived)
+                <h1>@habit.Name</h1>
+                <p class="page-sub">
+                    @habit.Schedule.Describe() · since @Format.Short(habit.StartDate)@(habit.StartDate.Year != Today.Year ? $", {habit.StartDate.Year}" : "")
+                    @if (habit.IsArchived)
                     {
-                        <span class="pill">Archived</span>
+                        <span class="tag">Archived</span>
                     }
                 </p>
             </div>
         </div>
-        <button class="btn" @onclick="() => Editor.Open(_habit.Id)"><Icon Name="edit" Size="16" /> Edit</button>
+        <button class="btn" @onclick="() => Editor.Open(habit.Id)"><Icon Name="edit" Size="16" /> Edit</button>
     </header>
 
-    @if (!string.IsNullOrEmpty(_habit.Description))
+    @if (!string.IsNullOrEmpty(habit.Description))
     {
-        <p class="habit-notes">@_habit.Description</p>
+        <p class="habit-notes">@habit.Description</p>
     }
 
-    <div class="stat-grid" style="--habit:@_habit.Color">
-        <div class="stat">
-            <span class="stat-value"><Icon Name="flame" Size="20" /> @_summary.Current</span>
-            <span class="stat-label">Current streak</span>
+    <section class="summary" style="--habit:@habit.Color">
+        <div class="summary-figure">
+            <span class="big-number accent"><Icon Name="flame" Size="34" /> @_summary.Current</span>
+            <span class="summary-label">current streak</span>
         </div>
-        <div class="stat">
-            <span class="stat-value">@_summary.Best</span>
-            <span class="stat-label">Best streak</span>
+        <div class="summary-stats">
+            <div><strong>@_summary.Best</strong><span>Best streak</span></div>
+            <div><strong>@Format.Percent(_summary.CompletionRate)</strong><span>Completion</span></div>
+            <div><strong>@_summary.TotalCheckIns</strong><span>Check-ins</span></div>
         </div>
-        <div class="stat">
-            <span class="stat-value">@Format.Percent(_summary.CompletionRate)</span>
-            <span class="stat-label">Completion rate</span>
-        </div>
-        <div class="stat">
-            <span class="stat-value">@_summary.TotalCheckIns</span>
-            <span class="stat-label">Total check-ins</span>
-        </div>
-    </div>
-
-    <section class="section">
-        <div class="section-header">
-            <h2>@(!_status.IsDueToday ? "Next up" : _status.Period.Days == 1 ? "Today" : "This period")</h2>
-            <span class="muted">@Format.Short(_status.Period.Start)@(_status.Period.Days > 1 ? $" – {Format.Short(_status.Period.End)}" : "")</span>
-        </div>
-        <HabitRow Habit="_habit" Status="_status" Today="Today" ShowWeek />
     </section>
 
-    <section class="section">
-        <div class="section-header">
-            <h2>History</h2>
-            <span class="muted">Click a day to fix a missed check-in</span>
+    <section class="card">
+        <div class="card-head">
+            <h2>@(!status.IsDueToday ? "Next up" : status.Period.Days == 1 ? "Today" : "This period")</h2>
+            <span class="muted">@Format.Short(status.Period.Start)@(status.Period.Days > 1 ? $" – {Format.Short(status.Period.End)}" : "")</span>
         </div>
-        <Heatmap Habit="_habit" Today="Today" Weeks="38" />
+        <div class="rows">
+            <HabitRow Overview="_overview" Today="Today" ShowWeek />
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <h2>History</h2>
+            <span class="muted">Tap a day to fix a missed check-in</span>
+        </div>
+        <Heatmap Habit="habit" Today="Today" Weeks="34" />
     </section>
 }
 
 @code {
     [Parameter] public Guid Id { get; set; }
 
-    private Habit? _habit;
+    private HabitOverview? _overview;
     private StreakSummary? _summary;
-    private HabitStatus? _status;
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
-        _habit = Habits.Get(Id);
-        if (_habit is null)
+        var habit = await Habits.GetAsync(Id);
+        if (habit is null)
         {
+            _overview = null;
             return;
         }
 
-        _summary = Habits.GetSummary(Id, Today);
-        _status = Habits.GetStatus(_habit, Today);
+        var window = await Habits.GetEntriesAsync(Id, CarpeDiem.Core.Rules.HabitRules.WindowStart(habit, Today), Today);
+        var weekStart = Today.AddDays(-6);
+        _overview = new HabitOverview(
+            habit,
+            CarpeDiem.Core.Rules.HabitRules.Status(habit, window, Today),
+            window.Where(e => e.Key >= weekStart).ToDictionary(e => e.Key, e => e.Value));
+        _summary = await Habits.GetSummaryAsync(Id, Today);
     }
 }

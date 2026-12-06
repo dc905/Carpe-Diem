@@ -1,97 +1,263 @@
 @page "/settings"
-@inject DataStore Store
-@inject IClock Clock
+@using CarpeDiem.Data
+@using Microsoft.AspNetCore.Identity
+@inject IAccountDataService Data
 @inject IHabitService Habits
 @inject ITaskService Tasks
-@using CarpeDiem.Data
+@inject IClock Clock
+@inject UserManager<AppUser> Users
+@inject ICurrentUser User
+@inject NavigationManager Nav
 
 <PageTitle>Settings · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">Account</p>
         <h1>Settings</h1>
-        <p class="subtitle">Your data, your backups.</p>
     </div>
 </header>
 
-<div class="settings-card">
-    <h2>Backup</h2>
-    <p>Everything is saved to one JSON file on this computer. Download a copy now and then.</p>
-    <div class="settings-actions">
-        <a class="btn" href="export" download><Icon Name="download" Size="16" /> Download backup</a>
+@if (_user is not null)
+{
+    <section class="card">
+        <div class="card-head"><h2>Profile</h2></div>
+        <div class="field-grid">
+            <label>
+                <span>First name</span>
+                <input @bind="_name" maxlength="80" />
+            </label>
+            <label>
+                <span>Email</span>
+                <input value="@_user.Email" disabled />
+            </label>
+            <label class="span-2">
+                <span>Time zone (your day and streaks reset at midnight here)</span>
+                <select @bind="_timeZone">
+                    @foreach (var zone in _zones)
+                    {
+                        <option value="@zone.Id">@zone.Label</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <div class="card-actions">
+            @if (_profileMessage is not null)
+            {
+                <span class="muted">@_profileMessage</span>
+            }
+            <button class="btn primary" @onclick="SaveProfile" disabled="@_busy">Save</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head"><h2>@(_hasPassword ? "Password" : "Add a password")</h2></div>
+        @if (!_hasPassword)
+        {
+            <p class="card-text">You sign in with @string.Join(" and ", _logins). Add a password to also sign in with your email.</p>
+        }
+        <div class="field-grid">
+            @if (_hasPassword)
+            {
+                <label class="span-2">
+                    <span>Current password</span>
+                    <input type="password" @bind="_currentPassword" autocomplete="current-password" />
+                </label>
+            }
+            <label class="span-2">
+                <span>New password</span>
+                <input type="password" @bind="_newPassword" autocomplete="new-password" placeholder="At least 8 characters" />
+            </label>
+        </div>
+        <div class="card-actions">
+            @if (_passwordMessage is not null)
+            {
+                <span class="@(_passwordError ? "error" : "muted")">@_passwordMessage</span>
+            }
+            <button class="btn" @onclick="ChangePassword" disabled="@_busy">@(_hasPassword ? "Change password" : "Add password")</button>
+        </div>
+    </section>
+}
+
+<section class="card">
+    <div class="card-head"><h2>Your data</h2></div>
+    <p class="card-text">Download everything as one JSON file, or restore a previous backup (this replaces what's here).</p>
+    <div class="card-actions start">
+        <a class="btn" href="export" download data-enhance="false"><Icon Name="download" Size="16" /> Download backup</a>
         <label class="btn file-btn">
-            <Icon Name="upload" Size="16" /> Restore from backup
+            <Icon Name="upload" Size="16" /> Restore backup
             <InputFile OnChange="Import" accept=".json,application/json" />
         </label>
-        @if (_message is not null)
-        {
-            <span class="@(_error ? "error" : "muted")">@_message</span>
-        }
+        <button class="btn" disabled="@(!_isEmpty || _busy)" @onclick="LoadSample" title="@(_isEmpty ? null : "Only available while your account is empty")">
+            <Icon Name="plus" Size="16" /> Load sample data
+        </button>
     </div>
-</div>
+    @if (_dataMessage is not null)
+    {
+        <p class="@(_dataError ? "error" : "muted")">@_dataMessage</p>
+    }
+</section>
 
-<div class="settings-card">
-    <h2>Try it out</h2>
-    <p>Fill an empty app with a few habits (with two months of history) and some tasks, to see how everything looks.</p>
-    <div class="settings-actions">
-        <button class="btn" disabled="@(!_isEmpty)" @onclick="LoadSample"><Icon Name="plus" Size="16" /> Load sample data</button>
-        @if (!_isEmpty)
-        {
-            <span class="muted">Only available while the app is empty.</span>
-        }
-    </div>
-</div>
+<section class="card">
+    <div class="card-head"><h2>Sign out</h2></div>
+    <form action="account/logout" method="post" data-enhance="false" class="card-actions start">
+        <AntiforgeryToken />
+        <button class="btn" type="submit"><Icon Name="logout" Size="16" /> Sign out of this device</button>
+    </form>
+</section>
 
-<div class="settings-card">
-    <h2>About</h2>
-    <p>
-        Data file: <code>@(Store.FilePath ?? "in memory")</code><br />
-        Time zone: <code>@((Clock as ZonedClock)?.TimeZone.Id ?? "local")</code>. A new day (and streak period) starts at midnight there.
-        Change it with <code>CarpeDiem:TimeZone</code> in <code>appsettings.json</code>.
-    </p>
-    <p class="muted">Press <kbd>q</kbd> anywhere to jump to quick add.</p>
-</div>
+<section class="card danger-zone">
+    <div class="card-head"><h2>Delete account</h2></div>
+    <p class="card-text">This permanently deletes your account, habits, history and tasks. Download a backup first if you might want them.</p>
+    <form action="account/delete" method="post" data-enhance="false" class="card-actions start">
+        <AntiforgeryToken />
+        <input name="confirm" placeholder="Type DELETE to confirm" aria-label="Type DELETE to confirm" autocomplete="off" class="confirm-input" />
+        <button class="btn danger" type="submit"><Icon Name="trash" Size="16" /> Delete my account</button>
+    </form>
+</section>
+
+<p class="muted center">Tip: press <kbd>q</kbd> anywhere to jump to quick add. On your phone, use your browser's <strong>Add to Home Screen</strong> to install Carpe Diem like an app.</p>
 
 @code {
-    private string? _message;
-    private bool _error;
-    private bool _isEmpty;
+    private sealed record Zone(string Id, string Label);
 
-    protected override void OnParametersSet() =>
-        _isEmpty = Habits.GetHabits(includeArchived: true).Count == 0 && Tasks.Query(new TaskQuery { IncludeCompleted = true }).Count == 0;
+    private AppUser? _user;
+    private bool _hasPassword;
+    private List<string> _logins = [];
+    private List<Zone> _zones = [];
+    private string _name = string.Empty;
+    private string _timeZone = string.Empty;
+    private string _currentPassword = string.Empty;
+    private string _newPassword = string.Empty;
+    private string? _profileMessage;
+    private string? _passwordMessage;
+    private bool _passwordError;
+    private string? _dataMessage;
+    private bool _dataError;
+    private bool _isEmpty;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = await Users.FindByIdAsync(User.UserId);
+        if (_user is not null)
+        {
+            _hasPassword = await Users.HasPasswordAsync(_user);
+            _logins = (await Users.GetLoginsAsync(_user)).Select(l => l.ProviderDisplayName ?? l.LoginProvider).ToList();
+            _name = _user.DisplayName ?? string.Empty;
+            _timeZone = Clock.TimeZone.Id;
+        }
+
+        _zones = TimeZoneInfo.GetSystemTimeZones()
+            .Select(z => new Zone(z.Id, $"(UTC{FormatOffset(z.BaseUtcOffset)}) {z.Id.Replace('_', ' ')}"))
+            .OrderBy(z => z.Label, StringComparer.Ordinal)
+            .ToList();
+        if (_zones.All(z => z.Id != _timeZone))
+        {
+            _zones.Insert(0, new Zone(_timeZone, _timeZone));
+        }
+
+        _isEmpty = await Data.IsEmptyAsync();
+    }
+
+    private static string FormatOffset(TimeSpan offset) =>
+        (offset < TimeSpan.Zero ? "-" : "+") + offset.Duration().ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+
+    private async Task SaveProfile()
+    {
+        if (_user is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _user.DisplayName = string.IsNullOrWhiteSpace(_name) ? null : _name.Trim();
+        _user.TimeZone = _timeZone;
+        var result = await Users.UpdateAsync(_user);
+        _busy = false;
+
+        if (result.Succeeded)
+        {
+            // Re-issue the sign-in cookie so the new name and time zone apply everywhere.
+            Nav.NavigateTo("account/refresh?returnUrl=/settings", forceLoad: true);
+        }
+        else
+        {
+            _profileMessage = "Couldn't save. Please try again.";
+        }
+    }
+
+    private async Task ChangePassword()
+    {
+        if (_user is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        var result = _hasPassword
+            ? await Users.ChangePasswordAsync(_user, _currentPassword, _newPassword)
+            : await Users.AddPasswordAsync(_user, _newPassword);
+        _busy = false;
+
+        if (result.Succeeded)
+        {
+            // Other devices are signed out at their next check; keep this one signed in.
+            Nav.NavigateTo("account/refresh?returnUrl=/settings", forceLoad: true);
+            return;
+        }
+
+        _passwordError = true;
+        _passwordMessage = string.Join(" ", result.Errors.Select(e => e.Code == "PasswordMismatch" ? "Your current password is wrong." : e.Description));
+    }
 
     private async Task Import(InputFileChangeEventArgs e)
     {
+        _busy = true;
         try
         {
             await using var upload = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
             using var buffer = new MemoryStream();
             await upload.CopyToAsync(buffer);
             buffer.Position = 0;
-            Store.Import(buffer);
+            await Data.ImportAsync(buffer);
 
-            // Recompute cached streaks against today.
-            foreach (var habit in Habits.GetHabits(includeArchived: true))
+            // Recount streaks against today.
+            foreach (var habit in await Habits.GetHabitsAsync(includeArchived: true))
             {
-                Habits.Update(habit);
+                await Habits.UpdateAsync(habit);
             }
 
-            _error = false;
-            _message = $"Restored from {e.File.Name}.";
+            _dataError = false;
+            _dataMessage = $"Restored from {e.File.Name}.";
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or IOException)
         {
-            _error = true;
-            _message = "That file couldn't be read as a Carpe Diem backup.";
+            _dataError = true;
+            _dataMessage = "That file couldn't be read as a Carpe Diem backup.";
+        }
+        finally
+        {
+            _busy = false;
         }
 
-        OnParametersSet();
+        _isEmpty = await Data.IsEmptyAsync();
     }
 
-    private void LoadSample()
+    private async Task LoadSample()
     {
-        SampleData.Load(Habits, Tasks, Clock.Today);
-        _message = null;
-        OnParametersSet();
+        _busy = true;
+        try
+        {
+            await SampleData.LoadAsync(Habits, Tasks, Clock.Today);
+            _dataMessage = "Sample habits and tasks added. Have a look around.";
+            _dataError = false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        _isEmpty = await Data.IsEmptyAsync();
     }
 }
