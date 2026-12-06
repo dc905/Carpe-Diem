@@ -75,4 +75,7 @@ public sealed class HabitEntry
     public DateOnly Date { get; set; }
 
     public int Count { get; set; }
+
+    /// <summary>The day was skipped on purpose (sick, travelling…): it excuses the period instead of breaking the streak.</summary>
+    public bool Skipped { get; set; }
 }

@@ -21,11 +21,12 @@
                 {
                     var day = _start.AddDays(w * 7 + d);
                     var count = _entries.GetValueOrDefault(day);
+                    var skipped = _skips.Contains(day);
                     var future = day > Today;
                     var editable = !future && Habit.Schedule.IsScheduled(day);
-                    <button class="cell l@(Level(count)) @(future ? "future" : null) @(day == Today ? "is-today" : null)"
-                            disabled="@(!editable)" @onclick="() => Toggle(day, count)"
-                            title="@($"{Format.Short(day)}: {Format.Plural(count, "check-in")}")"></button>
+                    <button class="cell l@(Level(count)) @(skipped && count == 0 ? "skipped" : null) @(future ? "future" : null) @(day == Today ? "is-today" : null)"
+                            disabled="@(!editable)" @onclick="() => Toggle(day, count, skipped)"
+                            title="@($"{Format.Short(day)}: {(skipped && count == 0 ? "skipped" : Format.Plural(count, "check-in"))}")"></button>
                 }
             }
         </div>
@@ -39,6 +40,7 @@
 
     private DateOnly _start;
     private IReadOnlyDictionary<DateOnly, int> _entries = new Dictionary<DateOnly, int>();
+    private IReadOnlySet<DateOnly> _skips = new HashSet<DateOnly>();
 
     /// <summary>Check-ins that make a single day "full" (only daily habits have a per-day target).</summary>
     private int DailyTarget => Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 } ? Habit.TimesPerPeriod : 1;
@@ -47,11 +49,26 @@
     {
         _start = Today.StartOfWeek().AddDays(-7 * (Weeks - 1));
         _entries = await Habits.GetEntriesAsync(Habit.Id, _start, Today);
+        _skips = await Habits.GetSkipsAsync(Habit.Id, _start, Today);
     }
 
     private int Level(int count) => count <= 0 ? 0 : Math.Clamp((int)Math.Ceiling(4.0 * count / DailyTarget), 1, 4);
 
-    private Task Toggle(DateOnly day, int count) => count >= DailyTarget
-        ? Habits.SetCheckInsAsync(Habit.Id, day, 0)
-        : Habits.AddCheckInsAsync(Habit.Id, day, 1);
+    /// <summary>Each tap moves a day along: empty → checked in → skipped → empty.</summary>
+    private async Task Toggle(DateOnly day, int count, bool skipped)
+    {
+        if (skipped && count == 0)
+        {
+            await Habits.SetSkippedAsync(Habit.Id, day, false);
+        }
+        else if (count >= DailyTarget)
+        {
+            await Habits.SetCheckInsAsync(Habit.Id, day, 0);
+            await Habits.SetSkippedAsync(Habit.Id, day, true);
+        }
+        else
+        {
+            await Habits.AddCheckInsAsync(Habit.Id, day, 1);
+        }
+    }
 }

@@ -75,11 +75,18 @@ public sealed class AccountDataService(
 
         var habitIds = backup.Habits.Select(h => h.Id).ToHashSet();
         var entries = backup.Entries
-            .Where(e => ids.ContainsKey(e.HabitId) && e.Count > 0)
-            .Select(e => new HabitEntry { HabitId = ids[e.HabitId], UserId = userId, Date = e.Date, Count = e.Count })
+            .Where(e => ids.ContainsKey(e.HabitId) && (e.Count > 0 || e.Skipped))
+            .Select(e => new HabitEntry { HabitId = ids[e.HabitId], UserId = userId, Date = e.Date, Count = Math.Max(0, e.Count), Skipped = e.Skipped })
             .Where(e => habitIds.Contains(e.HabitId))
             .GroupBy(e => (e.HabitId, e.Date))
-            .Select(g => new HabitEntry { HabitId = g.Key.HabitId, UserId = userId, Date = g.Key.Date, Count = g.Sum(e => e.Count) })
+            .Select(g => new HabitEntry
+            {
+                HabitId = g.Key.HabitId,
+                UserId = userId,
+                Date = g.Key.Date,
+                Count = g.Sum(e => e.Count),
+                Skipped = g.Any(e => e.Skipped) && g.Sum(e => e.Count) == 0,
+            })
             .ToList();
 
         foreach (var completion in backup.Completions)

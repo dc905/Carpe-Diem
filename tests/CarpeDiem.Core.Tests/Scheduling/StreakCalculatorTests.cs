@@ -156,3 +156,66 @@ public class StreakCalculatorTests
         Assert.Equal(DateRange.Single(Day(11)), schedule.PeriodRange(2));
     }
 }
+
+public class SkipTests
+{
+    // 2026-11-30 is a Monday.
+    private static readonly DateOnly Start = new(2026, 11, 30);
+
+    private static DateOnly Day(int offset) => Start.AddDays(offset);
+
+    private static IEnumerable<KeyValuePair<DateOnly, int>> Done(params int[] offsets) =>
+        offsets.Select(o => new KeyValuePair<DateOnly, int>(Day(o), 1));
+
+    [Fact]
+    public void Skipped_day_bridges_the_streak_without_adding_to_it()
+    {
+        var schedule = new HabitSchedule(Recurrence.Daily, Start);
+        var summary = StreakCalculator.Compute(schedule, Done(0, 1, 3, 4), Day(4), skips: [Day(2)]);
+
+        Assert.Equal(4, summary.Current);
+        Assert.Equal(4, summary.Best);
+    }
+
+    [Fact]
+    public void Skipped_today_keeps_yesterdays_streak_alive_tomorrow()
+    {
+        var schedule = new HabitSchedule(Recurrence.Daily, Start);
+        var summary = StreakCalculator.Compute(schedule, Done(0, 1), Day(2), skips: [Day(2)]);
+
+        Assert.Equal(2, summary.Current);
+        Assert.Equal(2, summary.LastCompletedPeriod);
+        Assert.Equal(2, StreakCalculator.EffectiveStreak(schedule, summary.Current, summary.LastCompletedPeriod, Day(3)));
+        Assert.Equal(0, StreakCalculator.EffectiveStreak(schedule, summary.Current, summary.LastCompletedPeriod, Day(4)));
+    }
+
+    [Fact]
+    public void Skipped_days_are_left_out_of_the_completion_rate()
+    {
+        var schedule = new HabitSchedule(Recurrence.Daily, Start);
+        var summary = StreakCalculator.Compute(schedule, Done(0, 1, 3), Day(4), skips: [Day(2)]);
+
+        Assert.Equal(3, summary.CompletedPeriods);
+        Assert.Equal(3, summary.ElapsedPeriods); // days 0,1,3 count; day 2 excused; today pending
+        Assert.Equal(1.0, summary.CompletionRate, 5);
+    }
+
+    [Fact]
+    public void A_skip_on_a_completed_day_changes_nothing()
+    {
+        var schedule = new HabitSchedule(Recurrence.Daily, Start);
+        var summary = StreakCalculator.Compute(schedule, Done(0, 1, 2), Day(2), skips: [Day(1)]);
+
+        Assert.Equal(3, summary.Current);
+        Assert.Equal(3, summary.ElapsedPeriods);
+    }
+
+    [Fact]
+    public void Skips_on_rest_days_and_in_the_future_are_ignored()
+    {
+        var schedule = new HabitSchedule(Recurrence.OnDays(Weekdays.Monday | Weekdays.Wednesday), Start);
+        var summary = StreakCalculator.Compute(schedule, Done(0), Day(3), skips: [Day(1), Day(9)]);
+
+        Assert.Equal(0, summary.Current); // Wednesday was missed and Tuesday's skip doesn't excuse it
+    }
+}

@@ -25,7 +25,7 @@ public static class HabitRules
     /// <param name="habit">The habit.</param>
     /// <param name="entries">Check-ins for (at least) the current period; extra dates are ignored.</param>
     /// <param name="today">Today in the user's time zone.</param>
-    public static HabitStatus Status(Habit habit, IReadOnlyDictionary<DateOnly, int> entries, DateOnly today)
+    public static HabitStatus Status(Habit habit, IReadOnlyDictionary<DateOnly, int> entries, DateOnly today, IReadOnlySet<DateOnly>? skips = null)
     {
         var schedule = habit.Schedule;
         var period = schedule.PeriodContaining(today);
@@ -38,7 +38,8 @@ public static class HabitRules
             }
         }
 
-        return new HabitStatus(habit.EffectiveStreak(today), done, schedule.TimesPerPeriod, schedule.IsScheduled(today), period);
+        var skipped = done < schedule.TimesPerPeriod && (skips?.Any(d => period.Contains(d) && d <= today) ?? false);
+        return new HabitStatus(habit.EffectiveStreak(today), done, schedule.TimesPerPeriod, schedule.IsScheduled(today), period, skipped);
     }
 
     /// <summary>The earliest date whose check-ins are needed to build <see cref="Status"/> and the 7-day strip.</summary>

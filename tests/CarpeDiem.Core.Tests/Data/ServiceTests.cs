@@ -353,6 +353,60 @@ public sealed class HabitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Skipping_a_day_keeps_the_streak_and_shows_in_the_overview()
+    {
+        var habit = await _habits.CreateAsync(new Habit { Name = "Run", StartDate = Monday });
+        await _habits.AddCheckInsAsync(habit.Id, Monday, 1);
+        _clock.LocalNow = _clock.LocalNow.AddDays(1);
+        await _habits.SetSkippedAsync(habit.Id, Monday.AddDays(1), true);
+
+        var overview = Assert.Single(await _habits.GetOverviewAsync(Monday.AddDays(1)));
+        Assert.True(overview.Status.Skipped);
+        Assert.True(overview.IsSkipped(Monday.AddDays(1)));
+        Assert.Equal(1, overview.Status.Streak);
+        Assert.Equal(1, (await _habits.GetAsync(habit.Id))!.EffectiveStreak(Monday.AddDays(2)));
+        Assert.Empty(await _habits.GetEntriesAsync(habit.Id, Monday.AddDays(1), Monday.AddDays(1)));
+
+        // Checking in on a skipped day replaces the skip.
+        await _habits.AddCheckInsAsync(habit.Id, Monday.AddDays(1), 1);
+        Assert.Empty(await _habits.GetSkipsAsync(habit.Id, Monday, Monday.AddDays(1)));
+        Assert.Equal(2, (await _habits.GetAsync(habit.Id))!.CurrentStreak);
+
+        // Un-skipping an empty day removes the row entirely.
+        await _habits.SetSkippedAsync(habit.Id, Monday.AddDays(1), true);
+        await _habits.SetCheckInsAsync(habit.Id, Monday.AddDays(1), 0);
+        await _habits.SetSkippedAsync(habit.Id, Monday.AddDays(1), false);
+        await using var db = _db.Factory.CreateDbContext();
+        Assert.Single(db.HabitEntries);
+    }
+
+    [Fact]
+    public async Task Reorder_changes_the_list_order()
+    {
+        var a = await _habits.CreateAsync(new Habit { Name = "A", StartDate = Monday });
+        var b = await _habits.CreateAsync(new Habit { Name = "B", StartDate = Monday });
+        var c = await _habits.CreateAsync(new Habit { Name = "C", StartDate = Monday });
+
+        await _habits.ReorderAsync([c.Id, a.Id, b.Id]);
+
+        Assert.Equal(new[] { "C", "A", "B" }, (await _habits.GetHabitsAsync()).Select(h => h.Name));
+    }
+
+    [Fact]
+    public async Task All_entries_load_in_one_call_and_skip_rows_are_excluded()
+    {
+        var a = await _habits.CreateAsync(new Habit { Name = "A", StartDate = Monday });
+        var b = await _habits.CreateAsync(new Habit { Name = "B", StartDate = Monday });
+        await _habits.AddCheckInsAsync(a.Id, Monday, 2);
+        await _habits.SetSkippedAsync(b.Id, Monday, true);
+
+        var all = await _habits.GetAllEntriesAsync(Monday, Monday);
+
+        Assert.Equal(2, all[a.Id][Monday]);
+        Assert.False(all.ContainsKey(b.Id));
+    }
+
+    [Fact]
     public async Task Deleting_a_habit_removes_its_history()
     {
         var habit = await _habits.CreateAsync(new Habit { Name = "Read", StartDate = Monday });

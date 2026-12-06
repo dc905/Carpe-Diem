@@ -30,6 +30,18 @@ public interface IHabitService
     /// <summary>Sets the exact number of check-ins on a date and refreshes the cached streak.</summary>
     Task SetCheckInsAsync(Guid habitId, DateOnly date, int count);
 
+    /// <summary>Marks or unmarks a day as skipped. A skipped day excuses its period: the streak neither breaks nor grows.</summary>
+    Task SetSkippedAsync(Guid habitId, DateOnly date, bool skipped);
+
+    /// <summary>Days marked as skipped between two dates (inclusive).</summary>
+    Task<IReadOnlySet<DateOnly>> GetSkipsAsync(Guid habitId, DateOnly from, DateOnly to);
+
+    /// <summary>Every active habit's check-ins between two dates in one query, keyed by habit.</summary>
+    Task<IReadOnlyDictionary<Guid, IReadOnlyDictionary<DateOnly, int>>> GetAllEntriesAsync(DateOnly from, DateOnly to);
+
+    /// <summary>Saves a new manual order for the habits.</summary>
+    Task ReorderAsync(IReadOnlyList<Guid> orderedIds);
+
     /// <summary>Sets many days' check-ins at once (e.g. importing history) with a single streak recount.</summary>
     Task SetCheckInsAsync(Guid habitId, IReadOnlyDictionary<DateOnly, int> counts);
 
@@ -42,7 +54,8 @@ public interface IHabitService
 /// <param name="Target">Check-ins needed to complete the current period.</param>
 /// <param name="IsDueToday">Whether today is a scheduled day for the habit.</param>
 /// <param name="Period">The current period.</param>
-public sealed record HabitStatus(int Streak, int Done, int Target, bool IsDueToday, DateRange Period)
+/// <param name="Skipped">The current period was excused with a skip.</param>
+public sealed record HabitStatus(int Streak, int Done, int Target, bool IsDueToday, DateRange Period, bool Skipped = false)
 {
     public bool IsComplete => Done >= Target;
 
@@ -50,7 +63,9 @@ public sealed record HabitStatus(int Streak, int Done, int Target, bool IsDueTod
 }
 
 /// <summary>A habit as shown in lists: its status plus recent check-ins for the 7-day strip.</summary>
-public sealed record HabitOverview(Habit Habit, HabitStatus Status, IReadOnlyDictionary<DateOnly, int> Recent)
+public sealed record HabitOverview(Habit Habit, HabitStatus Status, IReadOnlyDictionary<DateOnly, int> Recent, IReadOnlySet<DateOnly>? RecentSkips = null)
 {
+    public bool IsSkipped(DateOnly date) => RecentSkips?.Contains(date) ?? false;
+
     public int TodayCount(DateOnly today) => Recent.GetValueOrDefault(today);
 }

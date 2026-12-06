@@ -336,6 +336,11 @@ p.center { margin-top: 28px; }
 .ring.full circle:nth-child(3) { animation: pop 0.32s ease; transform-origin: 22px 22px; }
 @keyframes pop { 0% { transform: scale(0.6); } 70% { transform: scale(1.08); } 100% { transform: scale(1); } }
 
+.habit.skipped .habit-meta { color: var(--ink-2); }
+.skip-btn { opacity: 0; transition: opacity 0.15s; }
+.habit:hover .skip-btn, .skip-btn:focus-visible, .skip-btn.on { opacity: 1; }
+.skip-btn.on { color: var(--habit); background: color-mix(in srgb, var(--habit) 12%, transparent); }
+@media (hover: none) { .skip-btn { opacity: 1; } }
 .habit-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .habit-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .habit.complete .habit-name { color: var(--muted); }
@@ -349,6 +354,7 @@ p.center { margin-top: 28px; }
 .week .day.done { background: var(--habit); color: #fff; }
 .week .day.off { background: transparent; opacity: 0.45; }
 .week .day.missed { background: color-mix(in srgb, var(--bad) 12%, var(--field)); color: var(--bad); }
+.week .day.skipped { background: repeating-linear-gradient(135deg, var(--field) 0 3px, color-mix(in srgb, var(--habit) 35%, var(--field)) 3px 6px); color: var(--ink-2); }
 .week .day.is-today { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
 @media (max-width: 640px) { .week { display: none; } }
 
@@ -372,6 +378,7 @@ p.center { margin-top: 28px; }
 .cell.l3 { background: color-mix(in srgb, var(--habit) 78%, var(--field)); }
 .cell.l4 { background: var(--habit); }
 .cell.is-today { box-shadow: 0 0 0 2px var(--ink); }
+.cell.skipped { background: repeating-linear-gradient(135deg, var(--field) 0 2px, color-mix(in srgb, var(--habit) 45%, var(--field)) 2px 4px); }
 
 /* ------------------------------------------------------------------ tasks */
 
@@ -527,3 +534,4 @@ p.center { margin-top: 28px; }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.reorder-row .icon-btn:disabled { opacity: 0.25; }

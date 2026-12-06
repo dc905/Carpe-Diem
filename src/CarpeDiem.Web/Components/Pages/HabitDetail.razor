@@ -70,7 +70,7 @@ else
     <section class="card">
         <div class="card-head">
             <h2>History</h2>
-            <span class="muted">Tap a day to fix a missed check-in</span>
+            <span class="muted">Tap a day: check in → skip → clear</span>
         </div>
         <Heatmap Habit="habit" Today="Today" Weeks="34" />
     </section>
@@ -91,12 +91,15 @@ else
             return;
         }
 
-        var window = await Habits.GetEntriesAsync(Id, CarpeDiem.Core.Rules.HabitRules.WindowStart(habit, Today), Today);
+        var from = CarpeDiem.Core.Rules.HabitRules.WindowStart(habit, Today);
+        var window = await Habits.GetEntriesAsync(Id, from, Today);
+        var skips = await Habits.GetSkipsAsync(Id, from, Today);
         var weekStart = Today.AddDays(-6);
         _overview = new HabitOverview(
             habit,
-            CarpeDiem.Core.Rules.HabitRules.Status(habit, window, Today),
-            window.Where(e => e.Key >= weekStart).ToDictionary(e => e.Key, e => e.Value));
+            CarpeDiem.Core.Rules.HabitRules.Status(habit, window, Today, skips),
+            window.Where(e => e.Key >= weekStart).ToDictionary(e => e.Key, e => e.Value),
+            skips);
         _summary = await Habits.GetSummaryAsync(Id, Today);
     }
 }

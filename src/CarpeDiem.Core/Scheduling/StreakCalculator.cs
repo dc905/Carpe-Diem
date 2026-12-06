@@ -3,7 +3,7 @@ namespace CarpeDiem.Core.Scheduling;
 /// <summary>A snapshot of a habit's progress.</summary>
 /// <param name="Current">Consecutive completed periods ending at the current (or previous) period.</param>
 /// <param name="Best">Longest run of consecutive completed periods ever.</param>
-/// <param name="LastCompletedPeriod">Index of the most recent completed period, used to keep <see cref="Current"/> valid without reloading history.</param>
+/// <param name="LastCompletedPeriod">Index of the most recent period that keeps the streak alive (completed or excused by a skip), used to keep <see cref="Current"/> valid without reloading history.</param>
 /// <param name="CompletedPeriods">Total number of completed periods.</param>
 /// <param name="ElapsedPeriods">Periods that have fully passed, plus the current one if it's already completed.</param>
 /// <param name="TotalCheckIns">Sum of all check-ins.</param>
@@ -32,7 +32,15 @@ public static class StreakCalculator
     /// <param name="schedule">The habit's schedule.</param>
     /// <param name="checkIns">Check-ins as (date, count) pairs, in any order. Dates may repeat.</param>
     /// <param name="today">The current date in the user's time zone.</param>
-    public static StreakSummary Compute(HabitSchedule schedule, IEnumerable<KeyValuePair<DateOnly, int>> checkIns, DateOnly today)
+    /// <param name="skips">
+    /// Days marked as skipped (sick, travelling…). A period that contains a skip and isn't completed is
+    /// <em>excused</em>: it neither breaks the streak nor adds to it, and doesn't count against the completion rate.
+    /// </param>
+    public static StreakSummary Compute(
+        HabitSchedule schedule,
+        IEnumerable<KeyValuePair<DateOnly, int>> checkIns,
+        DateOnly today,
+        IEnumerable<DateOnly>? skips = null)
     {
         var target = schedule.TimesPerPeriod;
         var perPeriod = new Dictionary<long, int>();
@@ -60,41 +68,51 @@ public static class StreakCalculator
             .Select(p => p.Key)
             .ToHashSet();
 
+        var excused = (skips ?? [])
+            .Where(d => d <= today && schedule.IsScheduled(d))
+            .Select(schedule.PeriodIndex)
+            .Where(i => !completed.Contains(i))
+            .ToHashSet();
+
+        bool Alive(long index) => completed.Contains(index) || excused.Contains(index);
+
+        // Longest run of completed periods, where excused periods bridge the gaps.
         var best = 0;
-        foreach (var index in completed)
+        foreach (var index in completed.Concat(excused))
         {
-            if (completed.Contains(index - 1))
+            if (Alive(index - 1))
             {
                 continue; // not the start of a run
             }
 
-            var length = 1;
-            while (completed.Contains(index + length))
+            var length = 0;
+            for (var i = index; Alive(i); i++)
             {
-                length++;
+                length += completed.Contains(i) ? 1 : 0;
             }
 
             best = Math.Max(best, length);
         }
 
         // An unfinished current period doesn't break the streak; it just hasn't been added yet.
-        var cursor = completed.Contains(currentIndex) ? currentIndex : currentIndex - 1;
+        var cursor = Alive(currentIndex) ? currentIndex : currentIndex - 1;
+        long? last = Alive(cursor) ? cursor : (completed.Count == 0 ? null : completed.Max());
         var current = 0;
-        while (completed.Contains(cursor))
+        while (Alive(cursor))
         {
-            current++;
+            current += completed.Contains(cursor) ? 1 : 0;
             cursor--;
         }
 
-        long? last = completed.Count == 0 ? null : completed.Max();
-        var elapsed = completed.Contains(currentIndex) ? currentIndex + 1 : currentIndex;
+        var elapsed = Alive(currentIndex) ? currentIndex + 1 : currentIndex;
+        elapsed -= excused.Count(i => i < elapsed);
 
         if (today < schedule.StartDate)
         {
             elapsed = 0;
         }
 
-        return new StreakSummary(current, best, last, completed.Count, elapsed, total, currentCount, currentRange);
+        return new StreakSummary(current, best, last, completed.Count, Math.Max(0, elapsed), total, currentCount, currentRange);
     }
 
     /// <summary>

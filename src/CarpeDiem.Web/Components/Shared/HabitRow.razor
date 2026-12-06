@@ -1,6 +1,6 @@
 @inject IHabitService Habits
 
-<div class="habit @(Status.IsComplete ? "complete" : null) @(!Status.IsDueToday ? "rest-day" : null)" style="--habit:@Habit.Color">
+<div class="habit @(Status.IsComplete ? "complete" : null) @(!Status.IsDueToday ? "rest-day" : null) @(Status.Skipped ? "skipped" : null)" style="--habit:@Habit.Color">
     <button class="habit-check" @onclick="Tap" disabled="@(!Status.IsDueToday || _busy)"
             aria-label="@(Status.IsComplete ? $"Undo {Habit.Name}" : $"Check in {Habit.Name}")"
             title="@(Status.IsComplete && TodayCount == 0 ? "Already done this period" : null)">
@@ -14,7 +14,11 @@
     <a class="habit-text" href="@($"habits/{Habit.Id}")">
         <span class="habit-name">@Habit.Name</span>
         <span class="habit-meta">
-            @if (!Status.IsDueToday)
+            @if (Status.Skipped)
+            {
+                <text>Skipped · streak kept</text>
+            }
+            else if (!Status.IsDueToday)
             {
                 <text>Rest day</text>
             }
@@ -38,10 +42,19 @@
                 var count = Overview.Recent.GetValueOrDefault(day);
                 var scheduled = Habit.Schedule.IsScheduled(day);
                 var dailyish = Habit.Recurrence.HasSpecificDays || Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 };
-                <span class="day @(count > 0 ? "done" : !scheduled ? "off" : i > 0 && dailyish ? "missed" : null) @(i == 0 ? "is-today" : null)"
+                <span class="day @(count > 0 ? "done" : Overview.IsSkipped(day) ? "skipped" : !scheduled ? "off" : i > 0 && dailyish ? "missed" : null) @(i == 0 ? "is-today" : null)"
                       title="@Format.Short(day)">@day.DayOfWeek.ToString()[0]</span>
             }
         </div>
+    }
+
+    @if (Status.IsDueToday && !Status.IsComplete)
+    {
+        <button class="icon-btn small skip-btn @(Status.Skipped ? "on" : null)" @onclick="ToggleSkip" disabled="@_busy"
+                aria-label="@(Status.Skipped ? $"Undo skip for {Habit.Name}" : $"Skip {Habit.Name} today")"
+                title="@(Status.Skipped ? "Undo skip" : "Skip today without losing your streak")">
+            <Icon Name="skip" Size="16" />
+        </button>
     }
 
     @if (Status.Target > 1 && TodayCount > 0)
@@ -87,6 +100,19 @@
             {
                 await Habits.AddCheckInsAsync(Habit.Id, Today, Status.Target > 1 ? -TodayCount : -1);
             }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ToggleSkip()
+    {
+        _busy = true;
+        try
+        {
+            await Habits.SetSkippedAsync(Habit.Id, Today, !Status.Skipped);
         }
         finally
         {
