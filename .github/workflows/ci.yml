@@ -1,9 +1,9 @@
 name: CI
 
+# Runs on every push to every branch; pull requests show these results on their commits.
 on:
   push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build-and-test:
