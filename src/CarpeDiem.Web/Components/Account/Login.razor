@@ -1,5 +1,6 @@
 @page "/account/login"
 @layout AuthLayout
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("account")]
 @using System.ComponentModel.DataAnnotations
 @using CarpeDiem.Data
 @using Microsoft.AspNetCore.Identity
@@ -31,10 +32,13 @@
         <InputText @bind-Value="Input.Password" type="password" autocomplete="current-password" placeholder="Your password" />
         <ValidationMessage For="() => Input.Password" />
     </label>
-    <label class="check">
-        <InputCheckbox @bind-Value="Input.RememberMe" />
-        <span>Keep me signed in</span>
-    </label>
+    <div class="form-row">
+        <label class="check">
+            <InputCheckbox @bind-Value="Input.RememberMe" />
+            <span>Keep me signed in</span>
+        </label>
+        <a class="form-link" href="account/forgot-password">Forgot password?</a>
+    </div>
     <button type="submit" class="btn primary block">Sign in</button>
 </EditForm>
 

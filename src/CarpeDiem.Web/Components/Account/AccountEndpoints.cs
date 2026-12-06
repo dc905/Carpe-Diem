@@ -33,7 +33,7 @@ public static class AccountEndpoints
             var redirect = $"/account/external-callback?returnUrl={Uri.EscapeDataString(SafeReturnUrl(returnUrl))}";
             var properties = signIn.ConfigureExternalAuthenticationProperties(provider, redirect);
             return TypedResults.Challenge(properties, [provider]);
-        });
+        }).RequireRateLimiting("account");
 
         // The provider sends the user back here.
         account.MapGet("/external-callback", async (

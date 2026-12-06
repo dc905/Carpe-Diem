@@ -4,7 +4,9 @@ using CarpeDiem.Web.Components.Account;
 using CarpeDiem.Web.Services;
 using CarpeDiem.Web.Setup;
 using Microsoft.AspNetCore.Components.Authorization;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -33,6 +35,23 @@ builder.Services.AddScoped<TaskEditorState>();
 builder.Services.AddScoped<HabitEditorState>();
 builder.Services.AddScoped<TaskLookups>();
 
+builder.Services.AddHttpClient<IMailer, ResendMailer>();
+builder.Services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(2));
+
+// Sign-in, sign-up and password-reset pages: 20 requests a minute per IP address, to slow down guessing.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("account", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "text/plain";
+        await context.HttpContext.Response.WriteAsync("Too many attempts. Please wait a minute and try again.", token);
+    };
+});
+
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
@@ -59,6 +78,7 @@ if (!app.Environment.IsDevelopment())
 app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 app.UseAntiforgery();
 
 app.MapAccountEndpoints();

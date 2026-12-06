@@ -515,6 +515,8 @@ p.center { margin-top: 28px; }
 .auth-form label { display: flex; flex-direction: column; gap: 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-2); }
 .auth-form input:not([type=checkbox]) { height: 52px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--field); font-size: 1rem; }
 .auth-form input:focus { outline: 0; box-shadow: 0 0 0 2px var(--ink); }
+.form-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.form-link { color: var(--ink); font-weight: 650; font-size: 0.88rem; }
 .auth-form label.check { flex-direction: row; align-items: center; gap: 10px; font-weight: 500; color: var(--muted); }
 .auth-form label.check input { width: 18px; height: 18px; accent-color: var(--ink); }
 .auth-form .btn { margin-top: 6px; }

@@ -1,5 +1,6 @@
 @page "/account/register"
 @layout AuthLayout
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("account")]
 @using System.ComponentModel.DataAnnotations
 @using CarpeDiem.Data
 @using Microsoft.AspNetCore.Identity
