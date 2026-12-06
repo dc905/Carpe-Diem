@@ -24,6 +24,33 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release --verbosity normal
 
+  # The same tests against a real PostgreSQL server (what Supabase runs), starting from the migrations.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CARPE_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test against PostgreSQL
+        run: dotnet test --configuration Release --filter "FullyQualifiedName~CarpeDiem.Core.Tests.Data" --verbosity normal
+
   docker:
     runs-on: ubuntu-latest
     steps:

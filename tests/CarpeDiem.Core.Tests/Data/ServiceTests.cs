@@ -23,17 +23,41 @@ internal sealed class TestUser(string id) : ICurrentUser
     public string? TimeZoneId => "UTC";
 }
 
-/// <summary>A real SQLite database in memory, with the same schema the app uses.</summary>
+/// <summary>
+/// A real database with the app's schema: in-memory SQLite by default, or a fresh PostgreSQL database
+/// built from the migrations when <c>CARPE_TEST_POSTGRES</c> holds a server connection string (CI does this).
+/// </summary>
 public sealed class TestDatabase : IDisposable
 {
-    private readonly SqliteConnection _connection = new("DataSource=:memory:");
+    private readonly SqliteConnection? _sqlite;
+    private readonly DbContextOptions<AppDbContext> _options;
 
     public TestDatabase()
     {
-        _connection.Open();
-        Factory = new ContextFactory(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        var postgres = Environment.GetEnvironmentVariable("CARPE_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(postgres))
+        {
+            _sqlite = new SqliteConnection("DataSource=:memory:");
+            _sqlite.Open();
+            _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_sqlite).Options;
+        }
+        else
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder(postgres) { Database = $"carpe_test_{Guid.NewGuid():N}" };
+            _options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(builder.ConnectionString).Options;
+        }
+
+        Factory = new ContextFactory(_options);
         using var db = Factory.CreateDbContext();
-        db.Database.EnsureCreated();
+        if (_sqlite is null)
+        {
+            db.Database.Migrate(); // exercises the real migrations
+        }
+        else
+        {
+            db.Database.EnsureCreated();
+        }
+
         db.Users.AddRange(new AppUser { Id = "alice", UserName = "alice@example.com" }, new AppUser { Id = "bob", UserName = "bob@example.com" });
         db.SaveChanges();
     }
@@ -42,7 +66,17 @@ public sealed class TestDatabase : IDisposable
 
     public ChangeHub Hub { get; } = new();
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose()
+    {
+        if (_sqlite is not null)
+        {
+            _sqlite.Dispose();
+            return;
+        }
+
+        using var db = Factory.CreateDbContext();
+        db.Database.EnsureDeleted();
+    }
 
     private sealed class ContextFactory(DbContextOptions<AppDbContext> options) : IDbContextFactory<AppDbContext>
     {
