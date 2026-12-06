@@ -299,7 +299,7 @@ h1:focus, h1:focus-visible { outline: none; }
 
 /* heatmap */
 /* rtl on the wrapper makes narrow screens open scrolled to the most recent weeks */
-.heatmap-wrap { overflow-x: auto; padding-bottom: 6px; direction: rtl; }
+.heatmap-wrap { overflow-x: auto; padding: 3px 3px 6px; direction: rtl; }
 .heatmap-wrap > * { direction: ltr; }
 .heatmap {
     --cell: 15px; --gap: 3px;
