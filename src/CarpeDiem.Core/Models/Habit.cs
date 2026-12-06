@@ -7,6 +7,9 @@ public sealed class Habit
 {
     public Guid Id { get; set; } = Guid.NewGuid();
 
+    /// <summary>Owner of the habit.</summary>
+    public string UserId { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
 
     public string? Description { get; set; }
@@ -30,42 +33,46 @@ public sealed class Habit
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
-    /// <summary>Cached streak numbers, refreshed whenever a check-in changes.</summary>
-    public HabitStats Stats { get; set; } = new();
+    // Cached streak numbers, refreshed whenever a check-in changes, so lists never need history.
+    public int CurrentStreak { get; set; }
+
+    public int BestStreak { get; set; }
+
+    public long? LastCompletedPeriod { get; set; }
+
+    public int CompletedPeriods { get; set; }
+
+    public int TotalCheckIns { get; set; }
 
     [JsonIgnore]
     public HabitSchedule Schedule => new(Recurrence, StartDate, TimesPerPeriod);
 
-    public Habit Clone()
+    /// <summary>Applies freshly computed streak numbers to the cached fields.</summary>
+    public void ApplyStats(StreakSummary summary)
     {
-        var copy = (Habit)MemberwiseClone();
-        copy.Stats = Stats with { };
-        return copy;
+        CurrentStreak = summary.Current;
+        BestStreak = summary.Best;
+        LastCompletedPeriod = summary.LastCompletedPeriod;
+        CompletedPeriods = summary.CompletedPeriods;
+        TotalCheckIns = summary.TotalCheckIns;
     }
-}
 
-/// <summary>Streak numbers cached on the habit so lists render without touching history.</summary>
-public sealed record HabitStats
-{
-    public int CurrentStreak { get; init; }
+    /// <summary>Current streak adjusted for periods missed since it was cached.</summary>
+    public int EffectiveStreak(DateOnly today) =>
+        StreakCalculator.EffectiveStreak(Schedule, CurrentStreak, LastCompletedPeriod, today);
 
-    public int BestStreak { get; init; }
-
-    public long? LastCompletedPeriod { get; init; }
-
-    public int CompletedPeriods { get; init; }
-
-    public int TotalCheckIns { get; init; }
-
-    public static HabitStats From(StreakSummary summary) => new()
-    {
-        CurrentStreak = summary.Current,
-        BestStreak = summary.Best,
-        LastCompletedPeriod = summary.LastCompletedPeriod,
-        CompletedPeriods = summary.CompletedPeriods,
-        TotalCheckIns = summary.TotalCheckIns,
-    };
+    public Habit Clone() => (Habit)MemberwiseClone();
 }
 
 /// <summary>Number of check-ins for one habit on one day.</summary>
-public sealed record HabitEntry(Guid HabitId, DateOnly Date, int Count);
+public sealed class HabitEntry
+{
+    public Guid HabitId { get; set; }
+
+    /// <summary>Owner, stored alongside the entry so a user's check-ins can be read with one indexed query.</summary>
+    public string UserId { get; set; } = string.Empty;
+
+    public DateOnly Date { get; set; }
+
+    public int Count { get; set; }
+}

@@ -2,57 +2,65 @@ using CarpeDiem.Core.Models;
 
 namespace CarpeDiem.Core.Abstractions;
 
+/// <summary>The signed-in user's tasks and projects. Implementations only ever see that user's data.</summary>
 public interface ITaskService
 {
-    TodoTask? Get(Guid id);
+    Task<TodoTask?> GetAsync(Guid id);
 
     /// <summary>Returns matching tasks sorted by due date, time, priority and manual order.</summary>
-    IReadOnlyList<TodoTask> Query(TaskQuery query);
+    Task<IReadOnlyList<TodoTask>> QueryAsync(TaskQuery query);
 
-    IReadOnlyList<TodoTask> GetSubtasks(Guid parentId);
+    Task<IReadOnlyList<TodoTask>> GetSubtasksAsync(Guid parentId);
 
-    /// <summary>Completed / total sub-task counts for every task that has sub-tasks, computed in one pass.</summary>
-    IReadOnlyDictionary<Guid, (int Done, int Total)> GetSubtaskProgress();
+    /// <summary>Completed / total sub-task counts for every task that has sub-tasks.</summary>
+    Task<IReadOnlyDictionary<Guid, (int Done, int Total)>> GetSubtaskProgressAsync();
 
-    TodoTask Add(TodoTask task);
+    Task<TodoTask> AddAsync(TodoTask task);
 
-    void Update(TodoTask task);
+    Task UpdateAsync(TodoTask task);
+
+    /// <summary>Moves several tasks to a new date in one save.</summary>
+    Task RescheduleAsync(IReadOnlyCollection<Guid> ids, DateOnly date);
 
     /// <summary>Deletes a task and its sub-tasks.</summary>
-    void Delete(Guid id);
+    Task DeleteAsync(Guid id);
 
     /// <summary>
     /// Completes a task. Recurring tasks move to their next date and stay open;
     /// the returned value is that next date, or <c>null</c> when the task was closed.
     /// </summary>
-    DateOnly? Complete(Guid id, DateTime now, DateOnly today);
+    Task<DateOnly?> CompleteAsync(Guid id);
 
-    void Reopen(Guid id);
+    Task ReopenAsync(Guid id);
 
-    IReadOnlyList<TaskCompletion> GetCompletions(DateTime since);
+    /// <summary>Completions since a moment in time (UTC), oldest first.</summary>
+    Task<IReadOnlyList<TaskCompletion>> GetCompletionsAsync(DateTime sinceUtc);
 
-    IReadOnlyList<string> GetLabels();
+    Task<IReadOnlyList<string>> GetLabelsAsync();
 
-    /// <summary>Open, top-level task counts per project (<c>null</c> key = Inbox).</summary>
-    IReadOnlyDictionary<Guid, int> CountOpenByProject(out int inbox);
+    /// <summary>Badge counts for navigation.</summary>
+    Task<TaskCounts> GetCountsAsync(DateOnly today);
 
-    int CountDueBy(DateOnly date);
+    Task<IReadOnlyList<Project>> GetProjectsAsync();
 
-    IReadOnlyList<Project> GetProjects();
+    Task<Project?> GetProjectAsync(Guid id);
 
-    Project? GetProject(Guid id);
+    Task<Project?> FindProjectAsync(string name);
 
-    Project? FindProject(string name);
+    Task<Project> AddProjectAsync(string name, string? color = null);
 
-    Project AddProject(string name, string? color = null);
-
-    void UpdateProject(Project project);
+    Task UpdateProjectAsync(Project project);
 
     /// <summary>Deletes a project; its tasks move to the Inbox.</summary>
-    void DeleteProject(Guid id);
+    Task DeleteProjectAsync(Guid id);
 }
 
-/// <summary>Filters for <see cref="ITaskService.Query"/>. All conditions are combined with AND.</summary>
+/// <param name="Inbox">Open top-level tasks without a project.</param>
+/// <param name="DueByToday">Open top-level tasks due today or overdue.</param>
+/// <param name="ByProject">Open top-level tasks per project.</param>
+public sealed record TaskCounts(int Inbox, int DueByToday, IReadOnlyDictionary<Guid, int> ByProject);
+
+/// <summary>Filters for <see cref="ITaskService.QueryAsync"/>. All conditions are combined with AND.</summary>
 public sealed record TaskQuery
 {
     /// <summary>Only tasks without a project.</summary>
@@ -65,9 +73,6 @@ public sealed record TaskQuery
     public DateOnly? DueFrom { get; init; }
 
     public DateOnly? DueTo { get; init; }
-
-    /// <summary>Only tasks that have a due date.</summary>
-    public bool HasDueDate { get; init; }
 
     public bool IncludeCompleted { get; init; }
 
