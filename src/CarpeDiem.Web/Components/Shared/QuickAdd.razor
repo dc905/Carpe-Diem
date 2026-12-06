@@ -1,0 +1,161 @@
+@inject ITaskService Tasks
+@inject IHabitService Habits
+@inject IClock Clock
+
+@* One-line natural-language entry for tasks and habits, with a live preview of what was understood. *@
+<form class="quick-add" @onsubmit="Submit" @onsubmit:preventDefault>
+    <div class="quick-add-row">
+        @if (AllowModeSwitch)
+        {
+            <div class="mode-switch" role="tablist">
+                <button type="button" role="tab" aria-selected="@(!_habitMode)" class="@(!_habitMode ? "on" : null)" @onclick="() => SetMode(false)">Task</button>
+                <button type="button" role="tab" aria-selected="@_habitMode" class="@(_habitMode ? "on" : null)" @onclick="() => SetMode(true)">Habit</button>
+            </div>
+        }
+        <input class="quick-input" @bind="Text" @bind:event="oninput" aria-label="Quick add"
+               placeholder="@(_habitMode ? "Gym every mon wed thu  ·  Read 3x/week  ·  Drink water 8x" : "Submit lab tomorrow 5pm p1 #school @urgent")" />
+        <button class="btn primary" type="submit" disabled="@string.IsNullOrWhiteSpace(Text)">Add</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Text))
+    {
+        <div class="chips" aria-live="polite">
+            @if (_habitMode && _habit is not null)
+            {
+                <span class="chip"><Icon Name="flame" Size="14" /> @_habit.Name</span>
+                <span class="chip"><Icon Name="repeat" Size="14" /> @(new HabitSchedule(_habit.Recurrence, Today, _habit.TimesPerPeriod).Describe())</span>
+            }
+            else if (_task is not null)
+            {
+                <span class="chip title-chip">@_task.Title</span>
+                @if (_task.DueDate is { } due)
+                {
+                    <span class="chip due @Format.DueClass(due, Today)">
+                        <Icon Name="calendar" Size="14" /> @Format.Due(due, Today)@(_task.DueTime is { } t ? $" {Format.Time(t)}" : "")
+                    </span>
+                }
+                else if (DefaultDue is { } fallback)
+                {
+                    <span class="chip muted"><Icon Name="calendar" Size="14" /> @Format.Due(fallback, Today)</span>
+                }
+                @if (_task.Recurrence is { } rule)
+                {
+                    <span class="chip"><Icon Name="repeat" Size="14" /> @rule.Describe()</span>
+                }
+                @if (_task.Priority is { } p)
+                {
+                    <span class="chip @Format.PriorityClass(p)"><Icon Name="flag" Size="14" /> @p</span>
+                }
+                @if (_task.Project is { } project)
+                {
+                    <span class="chip"><Icon Name="hash" Size="14" /> @project@(Tasks.FindProject(project) is null ? " (new)" : "")</span>
+                }
+                @foreach (var label in _task.Labels)
+                {
+                    <span class="chip"><Icon Name="tag" Size="14" /> @label</span>
+                }
+            }
+        </div>
+    }
+</form>
+
+@code {
+    /// <summary>Start in habit mode.</summary>
+    [Parameter] public bool HabitMode { get; set; }
+    [Parameter] public bool AllowModeSwitch { get; set; }
+    [Parameter] public Guid? DefaultProjectId { get; set; }
+    [Parameter] public DateOnly? DefaultDue { get; set; }
+    [Parameter] public string? DefaultLabel { get; set; }
+
+    private bool _habitMode;
+    private string _text = string.Empty;
+    private TaskDraft? _task;
+    private HabitDraft? _habit;
+
+    private DateOnly Today => Clock.Today;
+
+    private string Text
+    {
+        get => _text;
+        set
+        {
+            _text = value;
+            Parse();
+        }
+    }
+
+    protected override void OnInitialized() => _habitMode = HabitMode;
+
+    private void SetMode(bool habit)
+    {
+        _habitMode = habit;
+        Parse();
+    }
+
+    private void Parse()
+    {
+        _task = null;
+        _habit = null;
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            return;
+        }
+
+        if (_habitMode)
+        {
+            _habit = QuickAddParser.ParseHabit(_text);
+        }
+        else
+        {
+            _task = QuickAddParser.ParseTask(_text, Today);
+        }
+    }
+
+    private void Submit()
+    {
+        Parse();
+        if (_habitMode && _habit is not null)
+        {
+            Habits.Create(new Habit
+            {
+                Name = _habit.Name,
+                Recurrence = _habit.Recurrence,
+                TimesPerPeriod = _habit.TimesPerPeriod,
+                StartDate = Today,
+                Icon = HabitPalette.GuessIcon(_habit.Name),
+                Color = HabitPalette.Next(Habits.GetHabits(includeArchived: true).Count),
+            });
+        }
+        else if (_task is not null)
+        {
+            var projectId = _task.Project is { } name
+                ? (Tasks.FindProject(name) ?? Tasks.AddProject(name)).Id
+                : DefaultProjectId;
+
+            var labels = _task.Labels.ToList();
+            if (DefaultLabel is not null && !labels.Contains(DefaultLabel, StringComparer.OrdinalIgnoreCase))
+            {
+                labels.Add(DefaultLabel);
+            }
+
+            Tasks.Add(new TodoTask
+            {
+                Title = _task.Title,
+                Priority = _task.Priority ?? Priority.P4,
+                ProjectId = projectId,
+                DueDate = _task.DueDate ?? DefaultDue,
+                DueTime = _task.DueTime,
+                Recurrence = _task.Recurrence,
+                Labels = labels,
+            });
+        }
+        else
+        {
+            return;
+        }
+
+        _text = string.Empty;
+        _task = null;
+        _habit = null;
+    }
+}

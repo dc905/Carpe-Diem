@@ -1,0 +1,12 @@
+{
+  "name": "Carpe Diem",
+  "short_name": "Carpe Diem",
+  "description": "Habits with streaks and a to-do list.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#f6f1e7",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,28 @@
+<div class="modal-backdrop" @onclick="Close">
+    <div class="modal @(Wide ? "wide" : null)" role="dialog" aria-modal="true" aria-label="@Title"
+         @onclick:stopPropagation tabindex="-1" @onkeydown="OnKeyDown">
+        <header class="modal-header">
+            <h2>@Title</h2>
+            <button class="icon-btn" @onclick="Close" aria-label="Close"><Icon Name="x" /></button>
+        </header>
+        <div class="modal-body">
+            @ChildContent
+        </div>
+        @if (Footer is not null)
+        {
+            <footer class="modal-footer">@Footer</footer>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = string.Empty;
+    [Parameter] public bool Wide { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private Task OnKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? Close() : Task.CompletedTask;
+}

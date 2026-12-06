@@ -11,6 +11,9 @@ public interface ITaskService
 
     IReadOnlyList<TodoTask> GetSubtasks(Guid parentId);
 
+    /// <summary>Completed / total sub-task counts for every task that has sub-tasks, computed in one pass.</summary>
+    IReadOnlyDictionary<Guid, (int Done, int Total)> GetSubtaskProgress();
+
     TodoTask Add(TodoTask task);
 
     void Update(TodoTask task);

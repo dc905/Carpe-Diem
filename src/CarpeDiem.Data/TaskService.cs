@@ -84,6 +84,21 @@ public sealed class TaskService(DataStore store) : ITaskService
             .Select(t => t.Clone())
             .ToList());
 
+    public IReadOnlyDictionary<Guid, (int Done, int Total)> GetSubtaskProgress() => store.Read(s =>
+    {
+        var result = new Dictionary<Guid, (int Done, int Total)>();
+        foreach (var task in s.Tasks.Values)
+        {
+            if (task.ParentId is { } parent)
+            {
+                var (done, total) = result.GetValueOrDefault(parent);
+                result[parent] = (done + (task.IsCompleted ? 1 : 0), total + 1);
+            }
+        }
+
+        return result;
+    });
+
     public TodoTask Add(TodoTask task)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(task.Title);

@@ -1,0 +1,65 @@
+@inject IHabitService Habits
+
+@* A GitHub-style calendar of check-ins. Click a day to add or clear a check-in for it. *@
+<div class="heatmap-wrap">
+    <div class="heatmap" style="--weeks:@Weeks; --habit:@Habit.Color">
+        <div class="heatmap-months">
+            @for (var w = 0; w < Weeks; w++)
+            {
+                var weekStart = _start.AddDays(w * 7);
+                var label = w == 0 || weekStart.Day <= 7 ? weekStart.ToString("MMM", CultureInfo.InvariantCulture) : null;
+                <span>@label</span>
+            }
+        </div>
+        <div class="heatmap-days">
+            <span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span>
+        </div>
+        <div class="heatmap-grid">
+            @for (var w = 0; w < Weeks; w++)
+            {
+                for (var d = 0; d < 7; d++)
+                {
+                    var day = _start.AddDays(w * 7 + d);
+                    var count = _entries.GetValueOrDefault(day);
+                    var future = day > Today;
+                    var editable = !future && Habit.Schedule.IsScheduled(day);
+                    <button class="cell l@(Level(count)) @(future ? "future" : null) @(day == Today ? "is-today" : null)"
+                            disabled="@(!editable)" @onclick="() => Toggle(day, count)"
+                            title="@($"{Format.Short(day)}: {Format.Plural(count, "check-in")}")"></button>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Habit Habit { get; set; } = default!;
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+    [Parameter] public int Weeks { get; set; } = 26;
+
+    private DateOnly _start;
+    private IReadOnlyDictionary<DateOnly, int> _entries = new Dictionary<DateOnly, int>();
+
+    /// <summary>Check-ins that make a single day "full" (only daily habits have a per-day target).</summary>
+    private int DailyTarget => Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 } ? Habit.TimesPerPeriod : 1;
+
+    protected override void OnParametersSet()
+    {
+        _start = Today.StartOfWeek().AddDays(-7 * (Weeks - 1));
+        _entries = Habits.GetEntries(Habit.Id, _start, Today);
+    }
+
+    private int Level(int count) => count <= 0 ? 0 : Math.Clamp((int)Math.Ceiling(4.0 * count / DailyTarget), 1, 4);
+
+    private void Toggle(DateOnly day, int count)
+    {
+        if (count >= DailyTarget)
+        {
+            Habits.SetCheckIns(Habit.Id, day, 0);
+        }
+        else
+        {
+            Habits.AddCheckIns(Habit.Id, day, 1);
+        }
+    }
+}

@@ -1,0 +1,291 @@
+@implements IDisposable
+@inject HabitEditorState State
+@inject IHabitService Habits
+@inject IClock Clock
+@inject NavigationManager Nav
+
+@if (_draft is not null)
+{
+    <Modal Title="@(_isNew ? "New habit" : "Edit habit")" OnClose="State.Close">
+        <ChildContent>
+            <div class="habit-identity" style="--habit:@_draft.Color">
+                <span class="habit-preview">@_draft.Icon</span>
+                <input class="title-input" @bind="Name" placeholder="Habit name, e.g. Read" aria-label="Name" />
+            </div>
+
+            <div class="picker" role="group" aria-label="Icon">
+                @foreach (var icon in HabitPalette.Icons)
+                {
+                    <button type="button" class="emoji @(icon == _draft.Icon ? "on" : null)" @onclick="() => _draft.Icon = icon">@icon</button>
+                }
+                <input class="emoji-input" @bind="_draft.Icon" maxlength="4" aria-label="Custom icon" />
+            </div>
+            <div class="picker" role="group" aria-label="Colour">
+                @foreach (var color in HabitPalette.Colors)
+                {
+                    <button type="button" class="swatch @(color == _draft.Color ? "on" : null)" style="background:@color"
+                            @onclick="() => _draft.Color = color" aria-label="Colour @color"></button>
+                }
+            </div>
+
+            <div class="field-grid">
+                <label class="span-2">
+                    <span>How often</span>
+                    <select @bind="Kind">
+                        <option value="daily">Every day (or every few days)</option>
+                        <option value="days">On specific days of the week</option>
+                        <option value="weekly">A number of times per week</option>
+                        <option value="monthly">A number of times per month</option>
+                        <option value="yearly">A number of times per year</option>
+                    </select>
+                </label>
+
+                @if (Kind == "days")
+                {
+                    <div class="span-2 day-toggles" role="group" aria-label="Days">
+                        @foreach (var day in WeekOrder)
+                        {
+                            var on = _days.Contains(day);
+                            <button type="button" class="day-toggle @(on ? "on" : null)" @onclick="() => ToggleDay(day)" aria-pressed="@on">
+                                @day.ShortName()
+                            </button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <label>
+                        <span>Times</span>
+                        <input type="number" min="1" max="999" @bind="_draft.TimesPerPeriod" />
+                    </label>
+                    <label>
+                        <span>Every</span>
+                        <span class="inline-field">
+                            <input type="number" min="1" max="365" @bind="Interval" />
+                            <span>@UnitName</span>
+                        </span>
+                    </label>
+                }
+
+                <label>
+                    <span>Start date</span>
+                    <input type="date" @bind="_draft.StartDate" />
+                </label>
+                <div class="schedule-preview">
+                    <Icon Name="repeat" Size="14" /> @(BuildSchedule().Describe())
+                </div>
+
+                <label class="span-2">
+                    <span>Notes</span>
+                    <textarea @bind="_draft.Description" rows="2" placeholder="Why this habit matters, or how you'll do it"></textarea>
+                </label>
+            </div>
+
+            @if (_error is not null)
+            {
+                <p class="error">@_error</p>
+            }
+        </ChildContent>
+        <Footer>
+            @if (!_isNew)
+            {
+                <button class="btn danger ghost" @onclick="Delete">
+                    <Icon Name="trash" Size="16" /> @(_confirmDelete ? "Delete all history?" : "Delete")
+                </button>
+                <button class="btn ghost" @onclick="ToggleArchive">
+                    <Icon Name="archive" Size="16" /> @(_draft.IsArchived ? "Unarchive" : "Archive")
+                </button>
+            }
+            <span class="spacer"></span>
+            <button class="btn" @onclick="State.Close">Cancel</button>
+            <button class="btn primary" @onclick="Save">@(_isNew ? "Create" : "Save")</button>
+        </Footer>
+    </Modal>
+}
+
+@code {
+    private static readonly DayOfWeek[] WeekOrder =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    private Habit? _draft;
+    private bool _isNew;
+    private string _kind = "daily";
+    private HashSet<DayOfWeek> _days = [];
+    private int _interval = 1;
+    private bool _confirmDelete;
+    private string? _error;
+
+    private string Kind
+    {
+        get => _kind;
+        set
+        {
+            _kind = value;
+            if (value == "days" && _days.Count == 0)
+            {
+                _days = [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday];
+            }
+        }
+    }
+
+    /// <summary>For new habits, a fitting icon is suggested from the name until one is picked by hand.</summary>
+    private string Name
+    {
+        get => _draft?.Name ?? string.Empty;
+        set
+        {
+            if (_draft is null)
+            {
+                return;
+            }
+
+            if (_isNew && _draft.Icon == HabitPalette.GuessIcon(_draft.Name))
+            {
+                _draft.Icon = HabitPalette.GuessIcon(value);
+            }
+
+            _draft.Name = value;
+        }
+    }
+
+    private int Interval
+    {
+        get => _interval;
+        set => _interval = Math.Clamp(value, 1, 365);
+    }
+
+    private string UnitName => (_kind, _interval) switch
+    {
+        ("daily", 1) => "day",
+        ("daily", _) => "days",
+        ("weekly", 1) => "week",
+        ("weekly", _) => "weeks",
+        ("monthly", 1) => "month",
+        ("monthly", _) => "months",
+        (_, 1) => "year",
+        _ => "years",
+    };
+
+    protected override void OnInitialized() => State.Changed += OnStateChanged;
+
+    private void OnStateChanged() => _ = InvokeAsync(() =>
+    {
+        _confirmDelete = false;
+        _error = null;
+        _isNew = State.IsNew;
+        _draft = !State.IsOpen
+            ? null
+            : State.HabitId is { } id
+                ? Habits.Get(id)
+                : new Habit
+                {
+                    StartDate = Clock.Today,
+                    Color = HabitPalette.Next(Habits.GetHabits(includeArchived: true).Count),
+                };
+
+        if (_draft is not null)
+        {
+            var rule = _draft.Recurrence;
+            _interval = rule.Interval;
+            _days = rule.HasSpecificDays ? rule.Days.Days().ToHashSet() : [];
+            _kind = rule.HasSpecificDays ? "days" : rule.Frequency switch
+            {
+                Frequency.Weekly => "weekly",
+                Frequency.Monthly => "monthly",
+                Frequency.Yearly => "yearly",
+                _ => "daily",
+            };
+        }
+
+        StateHasChanged();
+    });
+
+    private void ToggleDay(DayOfWeek day)
+    {
+        if (!_days.Remove(day))
+        {
+            _days.Add(day);
+        }
+    }
+
+    private HabitSchedule BuildSchedule()
+    {
+        var days = _days.Aggregate(Weekdays.None, (set, d) => set | d.ToFlag());
+        var rule = _kind switch
+        {
+            "days" => Recurrence.OnDays(days == Weekdays.None ? Weekdays.All : days),
+            "weekly" => new Recurrence(Frequency.Weekly, _interval),
+            "monthly" => new Recurrence(Frequency.Monthly, _interval),
+            "yearly" => new Recurrence(Frequency.Yearly, _interval),
+            _ => new Recurrence(Frequency.Daily, _interval),
+        };
+        return new HabitSchedule(rule, _draft?.StartDate ?? Clock.Today, _draft?.TimesPerPeriod ?? 1);
+    }
+
+    private void Save()
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_draft.Name))
+        {
+            _error = "Give the habit a name.";
+            return;
+        }
+
+        if (_kind == "days" && _days.Count == 0)
+        {
+            _error = "Pick at least one day.";
+            return;
+        }
+
+        var schedule = BuildSchedule();
+        _draft.Recurrence = schedule.Recurrence;
+        _draft.TimesPerPeriod = schedule.TimesPerPeriod;
+
+        if (_isNew)
+        {
+            var created = Habits.Create(_draft);
+            State.Close();
+            Nav.NavigateTo($"habits/{created.Id}");
+        }
+        else
+        {
+            Habits.Update(_draft);
+            State.Close();
+        }
+    }
+
+    private void ToggleArchive()
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        Habits.SetArchived(_draft.Id, !_draft.IsArchived);
+        State.Close();
+    }
+
+    private void Delete()
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            return;
+        }
+
+        Habits.Delete(_draft.Id);
+        State.Close();
+        Nav.NavigateTo("habits");
+    }
+
+    public void Dispose() => State.Changed -= OnStateChanged;
+}

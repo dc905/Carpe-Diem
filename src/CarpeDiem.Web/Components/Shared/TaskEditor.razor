@@ -1,0 +1,305 @@
+@implements IDisposable
+@inject TaskEditorState State
+@inject ITaskService Tasks
+@inject IClock Clock
+@inject IChangeNotifier Notifier
+
+@if (_draft is not null)
+{
+    <Modal Title="@(_parent is null ? "Edit task" : "Edit sub-task")" Wide OnClose="SaveAndClose">
+        <ChildContent>
+            @if (_parent is not null)
+            {
+                <button class="link-btn back" @onclick="() => State.Open(_parent.Id)">
+                    <Icon Name="chevron-left" Size="16" /> @_parent.Title
+                </button>
+            }
+
+            <input class="title-input" @bind="_draft.Title" aria-label="Title" placeholder="Task name" />
+            <textarea class="desc-input" @bind="_draft.Description" rows="2" placeholder="Description" aria-label="Description"></textarea>
+
+            <div class="field-grid">
+                <label>
+                    <span>Project</span>
+                    <select @bind="ProjectValue" disabled="@(_parent is not null)">
+                        <option value="">Inbox</option>
+                        @foreach (var project in _projects)
+                        {
+                            <option value="@project.Id">@project.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    <span>Priority</span>
+                    <select @bind="_draft.Priority">
+                        @foreach (var p in Enum.GetValues<Priority>())
+                        {
+                            <option value="@p">@p@(p == Priority.P4 ? " (none)" : "")</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    <span>Due date</span>
+                    <input type="date" @bind="_draft.DueDate" />
+                </label>
+                <label>
+                    <span>Time</span>
+                    <input type="time" @bind="_draft.DueTime" disabled="@(_draft.DueDate is null)" />
+                </label>
+                <label class="span-2">
+                    <span>Repeat</span>
+                    <input @bind="RepeatText" @bind:event="oninput" placeholder="every mon wed · every 2 weeks · every 15th · every! 3 days" />
+                    <small class="@(_repeatError ? "error" : "hint")">@_repeatHint</small>
+                </label>
+                <label class="span-2">
+                    <span>Labels</span>
+                    <input @bind="LabelsText" placeholder="Comma separated, e.g. school, urgent" />
+                </label>
+            </div>
+
+            <section class="subtasks">
+                <h3>Sub-tasks @(_subtasks.Count > 0 ? $"{_subtasks.Count(t => t.IsCompleted)}/{_subtasks.Count}" : "")</h3>
+                @foreach (var sub in _subtasks)
+                {
+                    <div class="task small @(sub.IsCompleted ? "done" : null)">
+                        <button class="task-check @Format.PriorityClass(sub.Priority)" @onclick="() => ToggleSub(sub)"
+                                aria-label="@(sub.IsCompleted ? "Reopen" : "Complete") @sub.Title">
+                            <Icon Name="check" Size="12" />
+                        </button>
+                        <button class="task-body" @onclick="() => OpenSub(sub.Id)">
+                            <span class="task-title">@sub.Title</span>
+                            @if (sub.DueDate is { } due)
+                            {
+                                <span class="task-meta"><span class="due @Format.DueClass(due, Clock.Today)">@Format.Due(due, Clock.Today)</span></span>
+                            }
+                        </button>
+                    </div>
+                }
+                <form class="sub-add" @onsubmit="AddSubtask" @onsubmit:preventDefault>
+                    <Icon Name="plus" Size="16" />
+                    <input @bind="_newSubtask" placeholder="Add sub-task" aria-label="Add sub-task" />
+                </form>
+            </section>
+        </ChildContent>
+        <Footer>
+            <button class="btn danger ghost" @onclick="Delete">
+                <Icon Name="trash" Size="16" /> @(_confirmDelete ? "Click again to delete" : "Delete")
+            </button>
+            <span class="spacer"></span>
+            @if (!_draft.IsCompleted)
+            {
+                <button class="btn" @onclick="CompleteTask"><Icon Name="check" Size="16" /> Complete</button>
+            }
+            <button class="btn primary" @onclick="SaveAndClose">Done</button>
+        </Footer>
+    </Modal>
+}
+
+@code {
+    private TodoTask? _draft;
+    private TodoTask? _parent;
+    private IReadOnlyList<Project> _projects = [];
+    private IReadOnlyList<TodoTask> _subtasks = [];
+    private string _repeatText = string.Empty;
+    private string _repeatHint = string.Empty;
+    private bool _repeatError;
+    private string _newSubtask = string.Empty;
+    private bool _confirmDelete;
+
+    private string ProjectValue
+    {
+        get => _draft?.ProjectId?.ToString() ?? string.Empty;
+        set => _draft!.ProjectId = Guid.TryParse(value, out var id) ? id : null;
+    }
+
+    private string LabelsText
+    {
+        get => string.Join(", ", _draft?.Labels ?? []);
+        set => _draft!.Labels = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+    }
+
+    private string RepeatText
+    {
+        get => _repeatText;
+        set
+        {
+            _repeatText = value;
+            ParseRepeat();
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnStateChanged;
+        Notifier.Changed += OnDataChanged;
+    }
+
+    private void OnStateChanged() => _ = InvokeAsync(() =>
+    {
+        _confirmDelete = false;
+        _newSubtask = string.Empty;
+        _draft = State.TaskId is { } id ? Tasks.Get(id) : null;
+        if (_draft is not null)
+        {
+            _projects = Tasks.GetProjects();
+            _parent = _draft.ParentId is { } parentId ? Tasks.Get(parentId) : null;
+            _repeatText = _draft.Recurrence?.Describe() ?? string.Empty;
+            ParseRepeat();
+            LoadSubtasks();
+        }
+
+        StateHasChanged();
+    });
+
+    private void OnDataChanged() => _ = InvokeAsync(() =>
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        if (Tasks.Get(_draft.Id) is null)
+        {
+            State.Close(); // deleted elsewhere
+            return;
+        }
+
+        LoadSubtasks();
+        StateHasChanged();
+    });
+
+    private void LoadSubtasks() => _subtasks = _draft is null ? [] : Tasks.GetSubtasks(_draft.Id);
+
+    private void ParseRepeat()
+    {
+        _repeatError = false;
+        if (string.IsNullOrWhiteSpace(_repeatText))
+        {
+            _repeatHint = "Doesn't repeat";
+            return;
+        }
+
+        var rule = Parse(_repeatText);
+        _repeatError = rule is null;
+        _repeatHint = rule?.Describe() ?? "Try something like \"every monday\" or \"every 2 weeks\"";
+    }
+
+    private Recurrence? Parse(string text)
+    {
+        var rule = QuickAddParser.ParseTask("_ " + text, Clock.Today).Recurrence;
+
+        // The parser pins monthly rules to today; let the due date decide unless a day was given.
+        if (rule is { Frequency: Frequency.Monthly } && !System.Text.RegularExpressions.Regex.IsMatch(text, @"\d+(st|nd|rd|th)"))
+        {
+            rule = rule with { DayOfMonth = 0 };
+        }
+
+        return rule;
+    }
+
+    private bool Save()
+    {
+        if (_draft is null || string.IsNullOrWhiteSpace(_draft.Title) || Tasks.Get(_draft.Id) is null)
+        {
+            return false;
+        }
+
+        if (!_repeatError)
+        {
+            _draft.Recurrence = string.IsNullOrWhiteSpace(_repeatText) ? null : Parse(_repeatText);
+            if (_draft.Recurrence is not null && _draft.DueDate is null)
+            {
+                _draft.DueDate = _draft.Recurrence.FirstOnOrAfter(Clock.Today);
+            }
+        }
+
+        Tasks.Update(_draft);
+        return true;
+    }
+
+    private void SaveAndClose()
+    {
+        Save();
+        State.Close();
+    }
+
+    private void CompleteTask()
+    {
+        if (_draft is null || !Save())
+        {
+            return;
+        }
+
+        Tasks.Complete(_draft.Id, Clock.Now, Clock.Today);
+        State.Close();
+    }
+
+    private void Delete()
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            return;
+        }
+
+        var parent = _parent;
+        Tasks.Delete(_draft.Id);
+        if (parent is not null)
+        {
+            State.Open(parent.Id);
+        }
+        else
+        {
+            State.Close();
+        }
+    }
+
+    private void ToggleSub(TodoTask sub)
+    {
+        if (sub.IsCompleted)
+        {
+            Tasks.Reopen(sub.Id);
+        }
+        else
+        {
+            Tasks.Complete(sub.Id, Clock.Now, Clock.Today);
+        }
+    }
+
+    private void OpenSub(Guid id)
+    {
+        Save();
+        State.Open(id);
+    }
+
+    private void AddSubtask()
+    {
+        if (_draft is null || string.IsNullOrWhiteSpace(_newSubtask))
+        {
+            return;
+        }
+
+        var parsed = QuickAddParser.ParseTask(_newSubtask, Clock.Today);
+        Tasks.Add(new TodoTask
+        {
+            Title = parsed.Title,
+            ParentId = _draft.Id,
+            DueDate = parsed.DueDate,
+            DueTime = parsed.DueTime,
+            Priority = parsed.Priority ?? Priority.P4,
+            Labels = parsed.Labels.ToList(),
+        });
+        _newSubtask = string.Empty;
+    }
+
+    public void Dispose()
+    {
+        State.Changed -= OnStateChanged;
+        Notifier.Changed -= OnDataChanged;
+    }
+}

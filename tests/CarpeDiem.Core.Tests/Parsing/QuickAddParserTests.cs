@@ -36,6 +36,7 @@ public class QuickAddParserTests
     [Theory]
     [InlineData("call mom today", 2026, 12, 6)]
     [InlineData("call mom tmr", 2026, 12, 7)]
+    [InlineData("call mom yesterday", 2026, 12, 5)]
     [InlineData("call mom friday", 2026, 12, 11)]
     [InlineData("call mom on fri", 2026, 12, 11)]
     [InlineData("call mom sunday", 2026, 12, 6)]
@@ -130,6 +131,8 @@ public class QuickAddParserTests
     [InlineData("water plants every! 2 weeks", "W2!")]
     [InlineData("water plants daily", "D1")]
     [InlineData("water plants every mon, wed and fri", "W1:Mon,Wed,Fri")]
+    [InlineData("water plants every month on the 15th", "M1@15")]
+    [InlineData("water plants every 3 days after completion", "D3!")]
     public void Understands_recurrence(string input, string expected)
     {
         var draft = QuickAddParser.ParseTask(input, Today);
@@ -173,5 +176,22 @@ public class QuickAddParserTests
         var draft = QuickAddParser.ParseTask("standup next monday", wednesday);
 
         Assert.Equal(new DateOnly(2026, 12, 14), draft.DueDate);
+    }
+
+    [Theory]
+    [InlineData("D1")]
+    [InlineData("D3!")]
+    [InlineData("W2")]
+    [InlineData("W1:Mon,Wed,Thu")]
+    [InlineData("W1:Mon,Tue,Wed,Thu,Fri")]
+    [InlineData("M1@15")]
+    [InlineData("M3@1")]
+    [InlineData("Y1")]
+    public void Describe_output_parses_back_to_the_same_rule(string stored)
+    {
+        var rule = Recurrence.Parse(stored);
+        var draft = QuickAddParser.ParseTask("x " + rule.Describe(), Today);
+
+        Assert.Equal(stored, draft.Recurrence!.ToString());
     }
 }

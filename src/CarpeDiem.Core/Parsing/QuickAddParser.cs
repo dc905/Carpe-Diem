@@ -259,6 +259,22 @@ public static partial class QuickAddParser
         if (result is not null)
         {
             j++;
+
+            // "every month on the 15th"
+            if (result.Frequency == Frequency.Monthly)
+            {
+                var k = WordAt(tokens, j) == "on" ? j + 1 : j;
+                k = WordAt(tokens, k) == "the" ? k + 1 : k;
+                if (k > j && OrdinalDayRegex().Match(WordAt(tokens, k)) is { Success: true } onDay)
+                {
+                    var dom = int.Parse(onDay.Groups[1].Value, CultureInfo.InvariantCulture);
+                    if (dom is >= 1 and <= 31)
+                    {
+                        result = result with { DayOfMonth = dom };
+                        j = k + 1;
+                    }
+                }
+            }
         }
         else if (OrdinalDayRegex().Match(word) is { Success: true } ordinal)
         {
@@ -299,6 +315,13 @@ public static partial class QuickAddParser
             }
 
             result = new Recurrence(Frequency.Weekly, interval, days);
+        }
+
+        // "every 3 days after completion" is the long form of "every! 3 days"
+        if (WordAt(tokens, j) is "after" or "from" && WordAt(tokens, j + 1) == "completion")
+        {
+            fromCompletion = true;
+            j += 2;
         }
 
         rule = (result with { FromCompletion = fromCompletion }).Normalize();
@@ -402,6 +425,10 @@ public static partial class QuickAddParser
         switch (word)
         {
             case "today" or "tod" or "tonight":
+                used = 1;
+                return true;
+            case "yesterday":
+                date = today.AddDays(-1);
                 used = 1;
                 return true;
             case "tomorrow" or "tmr" or "tmrw" or "tom":

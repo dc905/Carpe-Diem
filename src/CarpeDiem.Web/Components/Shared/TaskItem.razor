@@ -1,0 +1,82 @@
+@inject ITaskService Tasks
+@inject TaskEditorState Editor
+@inject IClock Clock
+
+<div class="task @(Item.IsCompleted ? "done" : null) @(_leaving ? "leaving" : null)">
+    <button class="task-check @Format.PriorityClass(Item.Priority)" @onclick="Toggle"
+            aria-label="@(Item.IsCompleted ? $"Reopen {Item.Title}" : $"Complete {Item.Title}")">
+        <Icon Name="check" Size="12" />
+    </button>
+
+    <button class="task-body" @onclick="() => Editor.Open(Item.Id)">
+        <span class="task-title">@Item.Title</span>
+        @if (!string.IsNullOrEmpty(Item.Description))
+        {
+            <span class="task-desc">@Item.Description</span>
+        }
+        <span class="task-meta">
+            @if (ShowDate && Item.DueDate is { } due)
+            {
+                <span class="due @Format.DueClass(due, Today)">
+                    <Icon Name="calendar" Size="13" /> @Format.Due(due, Today)
+                </span>
+            }
+            @if (Item.DueTime is { } time)
+            {
+                <span><Icon Name="clock" Size="13" /> @Format.Time(time)</span>
+            }
+            @if (Item.Recurrence is not null)
+            {
+                <span title="@Item.Recurrence.Describe()"><Icon Name="repeat" Size="13" /></span>
+            }
+            @if (Subtasks is { Total: > 0 } progress)
+            {
+                <span><Icon Name="subtasks" Size="13" /> @progress.Done/@progress.Total</span>
+            }
+            @foreach (var label in Item.Labels)
+            {
+                <span class="label"><Icon Name="tag" Size="13" /> @label</span>
+            }
+            @if (ShowProject)
+            {
+                <span class="project-tag">
+                    @if (Project is not null)
+                    {
+                        <span class="dot" style="background:@Project.Color"></span> @Project.Name
+                    }
+                    else
+                    {
+                        <Icon Name="inbox" Size="13" /> <text>Inbox</text>
+                    }
+                </span>
+            }
+        </span>
+    </button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TodoTask Item { get; set; } = default!;
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+    [Parameter] public Project? Project { get; set; }
+    [Parameter] public (int Done, int Total)? Subtasks { get; set; }
+    [Parameter] public bool ShowProject { get; set; }
+    [Parameter] public bool ShowDate { get; set; } = true;
+
+    private bool _leaving;
+
+    private async Task Toggle()
+    {
+        if (Item.IsCompleted)
+        {
+            Tasks.Reopen(Item.Id);
+            return;
+        }
+
+        // Let the check animation play before the task leaves the list.
+        _leaving = true;
+        StateHasChanged();
+        await System.Threading.Tasks.Task.Delay(250);
+        Tasks.Complete(Item.Id, Clock.Now, Clock.Today);
+        _leaving = false;
+    }
+}

@@ -1,0 +1,38 @@
+@inject ITaskService Tasks
+
+@if (Items.Count == 0)
+{
+    @if (!string.IsNullOrEmpty(Empty))
+    {
+        <p class="empty-line">@Empty</p>
+    }
+}
+else
+{
+    <div class="task-list">
+        @foreach (var task in Items)
+        {
+            <TaskItem @key="task.Id" Item="task" Today="Today" ShowProject="ShowProject" ShowDate="ShowDate"
+                      Project="@(task.ProjectId is { } id ? _projects.GetValueOrDefault(id) : null)"
+                      Subtasks="@(_subtasks.TryGetValue(task.Id, out var s) ? s : null)" />
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TodoTask> Items { get; set; } = [];
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+    [Parameter] public bool ShowProject { get; set; } = true;
+    [Parameter] public bool ShowDate { get; set; } = true;
+    [Parameter] public string? Empty { get; set; }
+
+    private Dictionary<Guid, Project> _projects = [];
+    private IReadOnlyDictionary<Guid, (int Done, int Total)> _subtasks = new Dictionary<Guid, (int, int)>();
+
+    protected override void OnParametersSet()
+    {
+        // One lookup per list render, not per task.
+        _projects = Tasks.GetProjects().ToDictionary(p => p.Id);
+        _subtasks = Tasks.GetSubtaskProgress();
+    }
+}

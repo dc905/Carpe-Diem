@@ -1,0 +1,110 @@
+@page "/"
+@inherits LiveComponent
+@inject IHabitService Habits
+@inject ITaskService Tasks
+@inject HabitEditorState HabitEditor
+
+<PageTitle>Today · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Today</h1>
+        <p class="subtitle">@Format.LongDate(Today)</p>
+    </div>
+    @if (_total > 0)
+    {
+        <div class="day-score" title="Habits and tasks done today">
+            <ProgressRing Progress="@((double)_done / _total)" Size="52" />
+            <span><strong>@_done</strong>/@_total</span>
+        </div>
+    }
+</header>
+
+<QuickAdd AllowModeSwitch DefaultDue="Today" />
+
+<section class="section">
+    <div class="section-header">
+        <h2>Habits</h2>
+        @if (_habits.Count > 0)
+        {
+            <span class="muted">@_habitsDone of @_habitsDue done</span>
+        }
+    </div>
+    @if (_habits.Count == 0)
+    {
+        <div class="empty-card">
+            <p>No habits yet. Switch quick add to <strong>Habit</strong> and try <code>Read 20 min every day</code>.</p>
+            <button class="btn" @onclick="() => HabitEditor.Open()"><Icon Name="plus" Size="16" /> New habit</button>
+        </div>
+    }
+    else
+    {
+        <div class="habit-list">
+            @foreach (var (habit, status) in _habits)
+            {
+                <HabitRow @key="habit.Id" Habit="habit" Status="status" Today="Today" />
+            }
+        </div>
+    }
+</section>
+
+@if (_overdue.Count > 0)
+{
+    <section class="section">
+        <div class="section-header">
+            <h2 class="overdue-title">Overdue</h2>
+            <button class="link-btn" @onclick="RescheduleOverdue">Move all to today</button>
+        </div>
+        <TaskList Items="_overdue" Today="Today" />
+    </section>
+}
+
+<section class="section">
+    <div class="section-header">
+        <h2>Tasks</h2>
+        @if (_completedToday > 0)
+        {
+            <a class="muted" href="completed">@_completedToday done today</a>
+        }
+    </div>
+    <TaskList Items="_today" Today="Today" ShowDate="false"
+              Empty="@(_completedToday > 0 ? "All clear. Enjoy the rest of your day." : "Nothing due today. Add something above.")" />
+</section>
+
+@code {
+    private List<(Habit Habit, HabitStatus Status)> _habits = [];
+    private IReadOnlyList<TodoTask> _today = [];
+    private IReadOnlyList<TodoTask> _overdue = [];
+    private int _habitsDue;
+    private int _habitsDone;
+    private int _completedToday;
+    private int _done;
+    private int _total;
+
+    protected override void Load()
+    {
+        _habits = Habits.GetHabits()
+            .Select(h => (h, Habits.GetStatus(h, Today)))
+            .OrderBy(x => !x.Item2.IsDueToday)   // rest days last
+            .ThenBy(x => x.Item2.IsComplete)     // finished ones sink
+            .ToList();
+        _habitsDue = _habits.Count(x => x.Status.IsDueToday);
+        _habitsDone = _habits.Count(x => x.Status.IsDueToday && x.Status.IsComplete);
+
+        _overdue = Tasks.Query(new TaskQuery { DueTo = Today.AddDays(-1) });
+        _today = Tasks.Query(new TaskQuery { DueFrom = Today, DueTo = Today });
+        _completedToday = Tasks.GetCompletions(Today.ToDateTime(TimeOnly.MinValue)).Count;
+
+        _done = _habitsDone + _completedToday;
+        _total = _habitsDue + _completedToday + _today.Count + _overdue.Count;
+    }
+
+    private void RescheduleOverdue()
+    {
+        foreach (var task in _overdue)
+        {
+            task.DueDate = Today;
+            Tasks.Update(task);
+        }
+    }
+}

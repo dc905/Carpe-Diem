@@ -1,0 +1,24 @@
+@* A circular check button that fills as a habit's period target is reached. *@
+<svg class="ring @(Progress >= 1 ? "full" : null)" viewBox="0 0 44 44" width="@Size" height="@Size" aria-hidden="true">
+    <circle class="ring-track" cx="22" cy="22" r="@R" />
+    @if (Progress > 0)
+    {
+        <circle class="ring-fill" cx="22" cy="22" r="@R" style="stroke:@Color"
+                stroke-dasharray="@Circumference.ToString("0.##", CultureInfo.InvariantCulture)"
+                stroke-dashoffset="@((Circumference * (1 - Math.Min(1, Progress))).ToString("0.##", CultureInfo.InvariantCulture))" />
+    }
+    @if (Progress >= 1)
+    {
+        <circle cx="22" cy="22" r="15" style="fill:@Color" />
+        <path d="M15.5 22.5l4.5 4.5 8.5-9" class="ring-check" />
+    }
+</svg>
+
+@code {
+    private const double R = 19;
+    private static readonly double Circumference = 2 * Math.PI * R;
+
+    [Parameter] public double Progress { get; set; }
+    [Parameter] public string Color { get; set; } = "var(--accent)";
+    [Parameter] public int Size { get; set; } = 44;
+}

@@ -1,0 +1,66 @@
+@page "/habits"
+@inherits LiveComponent
+@inject IHabitService Habits
+@inject HabitEditorState Editor
+
+<PageTitle>Habits · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Habits</h1>
+        <p class="subtitle">Small things, every day.</p>
+    </div>
+    <button class="btn primary" @onclick="() => Editor.Open()"><Icon Name="plus" Size="16" /> New habit</button>
+</header>
+
+<QuickAdd HabitMode />
+
+@if (_active.Count == 0)
+{
+    <div class="empty-card">
+        <p>Type a habit above, like <code>Gym every mon wed thu</code>, <code>Read 3x/week</code> or <code>Drink water 8x</code>.</p>
+    </div>
+}
+else
+{
+    <div class="habit-list">
+        @foreach (var (habit, status) in _active)
+        {
+            <HabitRow @key="habit.Id" Habit="habit" Status="status" Today="Today" ShowWeek />
+        }
+    </div>
+}
+
+@if (_archived.Count > 0)
+{
+    <section class="section">
+        <button class="link-btn" @onclick="() => _showArchived = !_showArchived">
+            <Icon Name="archive" Size="16" /> @(_showArchived ? "Hide" : "Show") archived (@_archived.Count)
+        </button>
+        @if (_showArchived)
+        {
+            <div class="archived-list">
+                @foreach (var habit in _archived)
+                {
+                    <a class="archived-item" href="@($"habits/{habit.Id}")">
+                        <span>@habit.Icon</span> @habit.Name
+                        <span class="muted">best streak @habit.Stats.BestStreak</span>
+                    </a>
+                }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private List<(Habit Habit, HabitStatus Status)> _active = [];
+    private List<Habit> _archived = [];
+    private bool _showArchived;
+
+    protected override void Load()
+    {
+        var all = Habits.GetHabits(includeArchived: true);
+        _active = all.Where(h => !h.IsArchived).Select(h => (h, Habits.GetStatus(h, Today))).ToList();
+        _archived = all.Where(h => h.IsArchived).ToList();
+    }
+}
