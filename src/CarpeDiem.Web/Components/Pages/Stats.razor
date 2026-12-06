@@ -2,12 +2,13 @@
 @inherits LiveComponent
 @inject ITaskService Tasks
 @inject IHabitService Habits
+@using CarpeDiem.Core.Rules
 
 <PageTitle>Stats · Carpe Diem</PageTitle>
 
 <header class="page-head">
     <div>
-        <p class="eyebrow">The last 30 days</p>
+        <p class="eyebrow">How you're doing</p>
         <h1>Stats</h1>
     </div>
 </header>
@@ -30,6 +31,79 @@
         <span class="stat-label">Days all habits done (30 days)</span>
     </div>
 </div>
+
+@if (_report is { } report && report.Habits.Count > 0)
+{
+    <section class="card insight-card">
+        <div class="card-head">
+            <h2>Your week</h2>
+            <span class="muted">Daily habits, last 12 weeks</span>
+        </div>
+        @if (report.Strongest is { } strong && report.Weakest is { } weak)
+        {
+            <p class="insight-line">
+                You're most consistent on <strong>@(strong)s</strong> (@Format.Percent(report.ByWeekday[strong].Rate))
+                and tend to slip on <strong>@(weak)s</strong> (@Format.Percent(report.ByWeekday[weak].Rate)).
+            </p>
+        }
+        else
+        {
+            <p class="insight-line muted">Keep going for a couple of weeks and patterns will show up here.</p>
+        }
+        <div class="weekday-bars" role="img" aria-label="Completion rate by weekday">
+            @foreach (var day in WeekOrder)
+            {
+                var tally = report.ByWeekday.GetValueOrDefault(day);
+                var rate = tally?.Rate ?? 0;
+                <div class="weekday-col @(day == report.Strongest ? "best" : day == report.Weakest ? "worst" : null)" title="@($"{day}: {tally?.Done ?? 0} of {tally?.Scheduled ?? 0}")">
+                    <span class="weekday-pct">@(tally is null ? "–" : Format.Percent(rate))</span>
+                    <div class="weekday-track"><div class="weekday-fill" style="height:@((rate * 100).ToString("0.#", CultureInfo.InvariantCulture))%"></div></div>
+                    <span class="bar-label">@day.ShortName()</span>
+                </div>
+            }
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <h2>Weekly trend</h2>
+            <span class="muted">Share of daily habits done each week</span>
+        </div>
+        <div class="bars short" role="img" aria-label="Weekly completion rate">
+            @foreach (var (week, tally) in report.Weeks)
+            {
+                <div class="bar-col @(week == Today.StartOfWeek() ? "is-today" : null)" title="@($"Week of {Format.Short(week)}: {Format.Percent(tally.Rate)}")">
+                    <div class="bar @(tally.Done == 0 ? "zero" : null)" style="height:@((tally.Rate * 100).ToString("0.#", CultureInfo.InvariantCulture))%"></div>
+                    <span class="bar-label">@Format.Short(week)</span>
+                </div>
+            }
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <h2>By habit and weekday</h2>
+            <span class="muted">Darker means more often done</span>
+        </div>
+        <div class="weekday-grid">
+            <span></span>
+            @foreach (var day in WeekOrder)
+            {
+                <span class="weekday-head">@day.ShortName()[..1]</span>
+            }
+            @foreach (var item in report.Habits)
+            {
+                <a class="weekday-name" href="@($"habits/{item.Habit.Id}")">@item.Habit.Icon @item.Habit.Name</a>
+                @foreach (var day in WeekOrder)
+                {
+                    var tally = item.ByWeekday.GetValueOrDefault(day);
+                    <span class="weekday-cell @(tally is null ? "off" : null)" style="--habit:@item.Habit.Color; --rate:@(((tally?.Rate ?? 0) * 100).ToString("0", CultureInfo.InvariantCulture))%"
+                          title="@(tally is null ? "Not scheduled" : $"{day}: {Format.Percent(tally.Rate)}")"></span>
+                }
+            }
+        </div>
+    </section>
+}
 
 <section class="card">
     <div class="card-head">
@@ -100,33 +174,14 @@
 
         _habits = summaries.OrderByDescending(x => x.Item2.CompletionRate).ToList();
         _longestActive = _habits.Count == 0 ? 0 : _habits.Max(x => x.Summary.Current);
-        _perfectDays = await CountPerfectDaysAsync(habits, start);
+        var insightStart = Today.AddDays(-7 * 12 + 1).StartOfWeek();
+        var entries = await Habits.GetAllEntriesAsync(insightStart, Today);
+        _report = Insights.Build(habits, entries, insightStart, Today.AddDays(-1), start);
+        _perfectDays = _report.PerfectDays;
     }
 
-    /// <summary>Days where every daily-scheduled habit due that day got its check-ins.</summary>
-    private async Task<int> CountPerfectDaysAsync(IReadOnlyList<Habit> habits, DateOnly start)
-    {
-        var daily = habits.Where(h => h.Recurrence.Frequency == Frequency.Daily && h.Recurrence.Interval == 1 || h.Recurrence.HasSpecificDays).ToList();
-        if (daily.Count == 0)
-        {
-            return 0;
-        }
+    private static readonly DayOfWeek[] WeekOrder =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
 
-        var entries = new Dictionary<Guid, IReadOnlyDictionary<DateOnly, int>>();
-        foreach (var habit in daily)
-        {
-            entries[habit.Id] = await Habits.GetEntriesAsync(habit.Id, start, Today);
-        }
-        var perfect = 0;
-        for (var day = start; day < Today; day = day.AddDays(1))
-        {
-            var due = daily.Where(h => h.Schedule.IsScheduled(day)).ToList();
-            if (due.Count > 0 && due.All(h => entries[h.Id].GetValueOrDefault(day) >= h.TimesPerPeriod))
-            {
-                perfect++;
-            }
-        }
-
-        return perfect;
-    }
+    private InsightReport? _report;
 }
