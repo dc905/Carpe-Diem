@@ -7,7 +7,7 @@ namespace CarpeDiem.Web.Services;
 /// <summary>Demo content: a handful of habits with realistic history and a few tasks.</summary>
 public static class SampleData
 {
-    public static void Load(IHabitService habits, ITaskService tasks, DateOnly today)
+    public static async Task LoadAsync(IHabitService habits, ITaskService tasks, DateOnly today)
     {
         var random = new Random(42);
         var start = today.AddDays(-60);
@@ -24,8 +24,9 @@ public static class SampleData
 
         foreach (var (name, icon, color, rule, times, odds) in samples)
         {
-            var habit = habits.Create(new Habit { Name = name, Icon = icon, Color = color, Recurrence = rule, TimesPerPeriod = times, StartDate = start });
+            var habit = await habits.CreateAsync(new Habit { Name = name, Icon = icon, Color = color, Recurrence = rule, TimesPerPeriod = times, StartDate = start });
             var schedule = habit.Schedule;
+            var history = new Dictionary<DateOnly, int>();
 
             // Keep the last week perfect so the streaks have something to show.
             for (var day = start; day < today; day = day.AddDays(1))
@@ -35,7 +36,7 @@ public static class SampleData
                     continue;
                 }
 
-                var recent = day >= today.AddDays(-7) && rule.Frequency != Frequency.Weekly;
+                var recent = day >= today.AddDays(-7) && (rule.Frequency != Frequency.Weekly || rule.HasSpecificDays);
                 if (recent || random.NextDouble() < odds)
                 {
                     var count = times > 1 && rule.Frequency == Frequency.Daily
@@ -43,30 +44,31 @@ public static class SampleData
                         : 1;
                     if (count > 0)
                     {
-                        habits.SetCheckIns(habit.Id, day, count);
+                        history[day] = count;
                     }
                 }
             }
+
+            await habits.SetCheckInsAsync(habit.Id, history);
         }
 
-        var school = tasks.FindProject("School") ?? tasks.AddProject("School", "#4f7cac");
-        var home = tasks.FindProject("Home") ?? tasks.AddProject("Home", "#3d9970");
+        var school = await tasks.FindProjectAsync("School") ?? await tasks.AddProjectAsync("School", "#4f7cac");
+        var home = await tasks.FindProjectAsync("Home") ?? await tasks.AddProjectAsync("Home", "#3d9970");
 
-        var report = tasks.Add(new TodoTask { Title = "Phase 2 report", ProjectId = school.Id, DueDate = today.AddDays(4), Priority = Priority.P1, Labels = ["team"] });
-        tasks.Add(new TodoTask { Title = "Write the results section", ParentId = report.Id });
-        tasks.Add(new TodoTask { Title = "Proofread and submit", ParentId = report.Id });
-        tasks.Add(new TodoTask { Title = "Review lecture notes for the final", ProjectId = school.Id, DueDate = today, Priority = Priority.P2 });
-        tasks.Add(new TodoTask { Title = "Email TA about the midterm", ProjectId = school.Id, DueDate = today.AddDays(-1), Priority = Priority.P3 });
-        tasks.Add(new TodoTask { Title = "Pay rent", ProjectId = home.Id, DueDate = today.StartOfMonth().AddMonths(1), Recurrence = new Recurrence(Frequency.Monthly, DayOfMonth: 1), Labels = ["bills"] });
-        tasks.Add(new TodoTask { Title = "Take out the trash", ProjectId = home.Id, DueDate = Recurrence.OnDays(Weekdays.Tuesday | Weekdays.Friday).FirstOnOrAfter(today), Recurrence = Recurrence.OnDays(Weekdays.Tuesday | Weekdays.Friday) });
-        tasks.Add(new TodoTask { Title = "Buy groceries", DueDate = today, DueTime = new TimeOnly(18, 0) });
-        tasks.Add(new TodoTask { Title = "Book winter tire swap" });
+        var report = await tasks.AddAsync(new TodoTask { Title = "Phase 2 report", ProjectId = school.Id, DueDate = today.AddDays(4), Priority = Priority.P1, Labels = ["team"] });
+        await tasks.AddAsync(new TodoTask { Title = "Write the results section", ParentId = report.Id });
+        await tasks.AddAsync(new TodoTask { Title = "Proofread and submit", ParentId = report.Id });
+        await tasks.AddAsync(new TodoTask { Title = "Review lecture notes for the final", ProjectId = school.Id, DueDate = today, Priority = Priority.P2 });
+        await tasks.AddAsync(new TodoTask { Title = "Email TA about the midterm", ProjectId = school.Id, DueDate = today.AddDays(-1), Priority = Priority.P3 });
+        await tasks.AddAsync(new TodoTask { Title = "Pay rent", ProjectId = home.Id, DueDate = today.StartOfMonth().AddMonths(1), Recurrence = new Recurrence(Frequency.Monthly, DayOfMonth: 1), Labels = ["bills"] });
+        await tasks.AddAsync(new TodoTask { Title = "Take out the trash", ProjectId = home.Id, DueDate = Recurrence.OnDays(Weekdays.Tuesday | Weekdays.Friday).FirstOnOrAfter(today), Recurrence = Recurrence.OnDays(Weekdays.Tuesday | Weekdays.Friday) });
+        await tasks.AddAsync(new TodoTask { Title = "Buy groceries", DueDate = today, DueTime = new TimeOnly(18, 0) });
+        await tasks.AddAsync(new TodoTask { Title = "Book winter tire swap" });
 
-        var now = today.ToDateTime(new TimeOnly(9, 0));
         foreach (var title in new[] { "Submit COMP 346 assignment", "Renew library books", "Clean the room" })
         {
-            var done = tasks.Add(new TodoTask { Title = title, DueDate = today });
-            tasks.Complete(done.Id, now, today);
+            var done = await tasks.AddAsync(new TodoTask { Title = title, DueDate = today });
+            await tasks.CompleteAsync(done.Id);
         }
     }
 }

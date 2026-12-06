@@ -1,10 +1,9 @@
 @inject IHabitService Habits
-@inject NavigationManager Nav
 
-<div class="habit-row @(Status.IsComplete ? "complete" : null) @(!Status.IsDueToday ? "rest-day" : null)" style="--habit:@Habit.Color">
-    <button class="habit-check" @onclick="Tap" disabled="@(!Status.IsDueToday)"
+<div class="habit @(Status.IsComplete ? "complete" : null) @(!Status.IsDueToday ? "rest-day" : null)" style="--habit:@Habit.Color">
+    <button class="habit-check" @onclick="Tap" disabled="@(!Status.IsDueToday || _busy)"
             aria-label="@(Status.IsComplete ? $"Undo {Habit.Name}" : $"Check in {Habit.Name}")"
-            title="@(Status.IsComplete && _todayCount == 0 ? "Already done this period" : null)">
+            title="@(Status.IsComplete && TodayCount == 0 ? "Already done this period" : null)">
         <ProgressRing Progress="Status.Progress" Color="@Habit.Color" />
         @if (!Status.IsComplete)
         {
@@ -12,41 +11,42 @@
         }
     </button>
 
-    <a class="habit-main" href="@($"habits/{Habit.Id}")">
+    <a class="habit-text" href="@($"habits/{Habit.Id}")">
         <span class="habit-name">@Habit.Name</span>
         <span class="habit-meta">
             @if (!Status.IsDueToday)
             {
-                <span>Rest day</span>
+                <text>Rest day</text>
             }
             else if (Status.Target > 1)
             {
-                <span>@Status.Done / @Status.Target @PeriodName</span>
+                <text>@Status.Done of @Status.Target @PeriodName</text>
             }
             else
             {
-                <span>@Habit.Schedule.Describe()</span>
+                @Habit.Schedule.Describe()
             }
         </span>
     </a>
 
     @if (ShowWeek)
     {
-        <div class="week-strip" aria-label="Last 7 days">
+        <div class="week" aria-label="Last 7 days">
             @for (var i = 6; i >= 0; i--)
             {
                 var day = Today.AddDays(-i);
-                var count = _week.GetValueOrDefault(day);
+                var count = Overview.Recent.GetValueOrDefault(day);
                 var scheduled = Habit.Schedule.IsScheduled(day);
-                <span class="day @(count > 0 ? "done" : !scheduled ? "off" : i > 0 && Habit.Recurrence.HasSpecificDays | Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 } ? "missed" : null) @(i == 0 ? "is-today" : null)"
+                var dailyish = Habit.Recurrence.HasSpecificDays || Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 };
+                <span class="day @(count > 0 ? "done" : !scheduled ? "off" : i > 0 && dailyish ? "missed" : null) @(i == 0 ? "is-today" : null)"
                       title="@Format.Short(day)">@day.DayOfWeek.ToString()[0]</span>
             }
         </div>
     }
 
-    @if (Status.Target > 1 && _todayCount > 0)
+    @if (Status.Target > 1 && TodayCount > 0)
     {
-        <button class="icon-btn small" @onclick="Undo" aria-label="Remove one check-in"><Icon Name="minus" Size="16" /></button>
+        <button class="icon-btn small" @onclick="Undo" disabled="@_busy" aria-label="Remove one check-in"><Icon Name="minus" Size="16" /></button>
     }
 
     <span class="streak @(Status.Streak > 0 ? "alive" : null)" title="Current streak">
@@ -55,13 +55,15 @@
 </div>
 
 @code {
-    [Parameter, EditorRequired] public Habit Habit { get; set; } = default!;
-    [Parameter, EditorRequired] public HabitStatus Status { get; set; } = default!;
+    [Parameter, EditorRequired] public HabitOverview Overview { get; set; } = default!;
     [Parameter, EditorRequired] public DateOnly Today { get; set; }
     [Parameter] public bool ShowWeek { get; set; }
 
-    private int _todayCount;
-    private IReadOnlyDictionary<DateOnly, int> _week = new Dictionary<DateOnly, int>();
+    private bool _busy;
+
+    private Habit Habit => Overview.Habit;
+    private HabitStatus Status => Overview.Status;
+    private int TodayCount => Overview.TodayCount(Today);
 
     private string PeriodName => Habit.Recurrence.Frequency switch
     {
@@ -72,23 +74,36 @@
         _ => "this period",
     };
 
-    protected override void OnParametersSet()
+    private async Task Tap()
     {
-        _week = Habits.GetEntries(Habit.Id, Today.AddDays(-6), Today);
-        _todayCount = _week.GetValueOrDefault(Today);
+        _busy = true;
+        try
+        {
+            if (!Status.IsComplete)
+            {
+                await Habits.AddCheckInsAsync(Habit.Id, Today, 1);
+            }
+            else if (TodayCount > 0)
+            {
+                await Habits.AddCheckInsAsync(Habit.Id, Today, Status.Target > 1 ? -TodayCount : -1);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
-    private void Tap()
+    private async Task Undo()
     {
-        if (!Status.IsComplete)
+        _busy = true;
+        try
         {
-            Habits.AddCheckIns(Habit.Id, Today, 1);
+            await Habits.AddCheckInsAsync(Habit.Id, Today, -1);
         }
-        else if (_todayCount > 0)
+        finally
         {
-            Habits.AddCheckIns(Habit.Id, Today, Status.Target > 1 ? -_todayCount : -1);
+            _busy = false;
         }
     }
-
-    private void Undo() => Habits.AddCheckIns(Habit.Id, Today, -1);
 }

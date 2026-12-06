@@ -1,4 +1,4 @@
-@inject ITaskService Tasks
+@inject TaskLookups Lookups
 
 @if (Items.Count == 0)
 {
@@ -26,13 +26,19 @@ else
     [Parameter] public bool ShowDate { get; set; } = true;
     [Parameter] public string? Empty { get; set; }
 
-    private Dictionary<Guid, Project> _projects = [];
+    private IReadOnlyDictionary<Guid, Project> _projects = new Dictionary<Guid, Project>();
     private IReadOnlyDictionary<Guid, (int Done, int Total)> _subtasks = new Dictionary<Guid, (int, int)>();
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
-        // One lookup per list render, not per task.
-        _projects = Tasks.GetProjects().ToDictionary(p => p.Id);
-        _subtasks = Tasks.GetSubtaskProgress();
+        if (Items.Count == 0)
+        {
+            return;
+        }
+
+        // Shared, cached lookups: every list on the page reuses one load.
+        var lookups = await Lookups.GetAsync();
+        _projects = lookups.Projects;
+        _subtasks = lookups.Subtasks;
     }
 }

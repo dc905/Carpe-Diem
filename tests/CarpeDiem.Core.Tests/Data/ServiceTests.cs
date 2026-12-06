@@ -2,197 +2,334 @@ using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Models;
 using CarpeDiem.Core.Scheduling;
 using CarpeDiem.Data;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace CarpeDiem.Core.Tests.Data;
 
-internal sealed class FixedClock(DateTime now) : IClock
+internal sealed class FixedClock(DateTime localNow) : IClock
 {
-    public DateTime Now { get; set; } = now;
+    public DateTime LocalNow { get; set; } = localNow;
+
+    public TimeZoneInfo TimeZone => TimeZoneInfo.Utc;
+
+    public DateTime UtcNow => DateTime.SpecifyKind(LocalNow, DateTimeKind.Utc);
 }
 
-public class TaskServiceTests
+internal sealed class TestUser(string id) : ICurrentUser
+{
+    public string UserId { get; set; } = id;
+
+    public string? TimeZoneId => "UTC";
+}
+
+/// <summary>
+/// A real database with the app's schema: in-memory SQLite by default, or a fresh PostgreSQL database
+/// built from the migrations when <c>CARPE_TEST_POSTGRES</c> holds a server connection string (CI does this).
+/// </summary>
+public sealed class TestDatabase : IDisposable
+{
+    private readonly SqliteConnection? _sqlite;
+    private readonly DbContextOptions<AppDbContext> _options;
+
+    public TestDatabase()
+    {
+        var postgres = Environment.GetEnvironmentVariable("CARPE_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(postgres))
+        {
+            _sqlite = new SqliteConnection("DataSource=:memory:");
+            _sqlite.Open();
+            _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_sqlite).Options;
+        }
+        else
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder(postgres) { Database = $"carpe_test_{Guid.NewGuid():N}" };
+            _options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(builder.ConnectionString).Options;
+        }
+
+        Factory = new ContextFactory(_options);
+        using var db = Factory.CreateDbContext();
+        if (_sqlite is null)
+        {
+            db.Database.Migrate(); // exercises the real migrations
+        }
+        else
+        {
+            db.Database.EnsureCreated();
+        }
+
+        db.Users.AddRange(new AppUser { Id = "alice", UserName = "alice@example.com" }, new AppUser { Id = "bob", UserName = "bob@example.com" });
+        db.SaveChanges();
+    }
+
+    public IDbContextFactory<AppDbContext> Factory { get; }
+
+    public ChangeHub Hub { get; } = new();
+
+    public void Dispose()
+    {
+        if (_sqlite is not null)
+        {
+            _sqlite.Dispose();
+            return;
+        }
+
+        using var db = Factory.CreateDbContext();
+        db.Database.EnsureDeleted();
+    }
+
+    private sealed class ContextFactory(DbContextOptions<AppDbContext> options) : IDbContextFactory<AppDbContext>
+    {
+        public AppDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class TaskServiceTests : IDisposable
 {
     private static readonly DateOnly Today = new(2026, 12, 6);
-    private static readonly DateTime Now = new(2026, 12, 6, 10, 0, 0);
 
-    private readonly TaskService _tasks = new(new DataStore(path: null));
+    private readonly TestDatabase _db = new();
+    private readonly FixedClock _clock = new(new DateTime(2026, 12, 6, 10, 0, 0));
+    private readonly TaskService _tasks;
+
+    public TaskServiceTests() => _tasks = For("alice");
+
+    private TaskService For(string user) => new(_db.Factory, new TestUser(user), _clock, _db.Hub);
+
+    public void Dispose() => _db.Dispose();
 
     [Fact]
-    public void Completing_a_plain_task_closes_it_and_its_subtasks()
+    public async Task Completing_a_plain_task_closes_it_and_its_subtasks()
     {
-        var parent = _tasks.Add(new TodoTask { Title = "Phase 2 report" });
-        var child = _tasks.Add(new TodoTask { Title = "Write intro", ParentId = parent.Id });
+        var parent = await _tasks.AddAsync(new TodoTask { Title = "Phase 2 report" });
+        var child = await _tasks.AddAsync(new TodoTask { Title = "Write intro", ParentId = parent.Id });
 
-        var next = _tasks.Complete(parent.Id, Now, Today);
+        var next = await _tasks.CompleteAsync(parent.Id);
 
         Assert.Null(next);
-        Assert.True(_tasks.Get(parent.Id)!.IsCompleted);
-        Assert.True(_tasks.Get(child.Id)!.IsCompleted);
-        Assert.Single(_tasks.GetCompletions(Now.AddHours(-1)));
+        Assert.True((await _tasks.GetAsync(parent.Id))!.IsCompleted);
+        Assert.True((await _tasks.GetAsync(child.Id))!.IsCompleted);
+        Assert.Single(await _tasks.GetCompletionsAsync(_clock.UtcNow.AddHours(-1)));
     }
 
     [Fact]
-    public void Completing_a_recurring_task_moves_it_forward()
+    public async Task Completing_a_recurring_task_moves_it_forward()
     {
-        var task = _tasks.Add(new TodoTask
+        var task = await _tasks.AddAsync(new TodoTask
         {
             Title = "Take out trash",
             DueDate = Today,
             Recurrence = Recurrence.OnDays(Weekdays.Tuesday | Weekdays.Friday),
         });
 
-        var next = _tasks.Complete(task.Id, Now, Today);
+        var next = await _tasks.CompleteAsync(task.Id);
 
         Assert.Equal(new DateOnly(2026, 12, 8), next);
-        var stored = _tasks.Get(task.Id)!;
+        var stored = (await _tasks.GetAsync(task.Id))!;
         Assert.False(stored.IsCompleted);
         Assert.Equal(next, stored.DueDate);
-        Assert.Single(_tasks.GetCompletions(DateTime.MinValue));
+        Assert.Equal("W1:Tue,Fri", stored.Recurrence!.ToString());
     }
 
     [Fact]
-    public void Overdue_recurring_task_skips_to_the_next_future_date()
+    public async Task Overdue_recurring_task_skips_to_the_next_future_date()
     {
-        var task = _tasks.Add(new TodoTask { Title = "Stretch", DueDate = Today.AddDays(-5), Recurrence = Recurrence.Daily });
+        var task = await _tasks.AddAsync(new TodoTask { Title = "Stretch", DueDate = Today.AddDays(-5), Recurrence = Recurrence.Daily });
 
-        Assert.Equal(Today.AddDays(1), _tasks.Complete(task.Id, Now, Today));
+        Assert.Equal(Today.AddDays(1), await _tasks.CompleteAsync(task.Id));
     }
 
     [Fact]
-    public void Every_bang_counts_from_the_completion_date()
+    public async Task Every_bang_counts_from_the_completion_date()
     {
         var rule = new Recurrence(Frequency.Daily, 3, FromCompletion: true);
-        var task = _tasks.Add(new TodoTask { Title = "Water plants", DueDate = Today.AddDays(2), Recurrence = rule });
+        var task = await _tasks.AddAsync(new TodoTask { Title = "Water plants", DueDate = Today.AddDays(2), Recurrence = rule });
 
-        Assert.Equal(Today.AddDays(3), _tasks.Complete(task.Id, Now, Today));
+        Assert.Equal(Today.AddDays(3), await _tasks.CompleteAsync(task.Id));
     }
 
     [Fact]
-    public void Reopen_undoes_the_completion_record()
+    public async Task Reopen_undoes_the_completion_record()
     {
-        var task = _tasks.Add(new TodoTask { Title = "Email TA" });
-        _tasks.Complete(task.Id, Now, Today);
-        _tasks.Reopen(task.Id);
+        var task = await _tasks.AddAsync(new TodoTask { Title = "Email TA" });
+        await _tasks.CompleteAsync(task.Id);
+        await _tasks.ReopenAsync(task.Id);
 
-        Assert.False(_tasks.Get(task.Id)!.IsCompleted);
-        Assert.Empty(_tasks.GetCompletions(DateTime.MinValue));
+        Assert.False((await _tasks.GetAsync(task.Id))!.IsCompleted);
+        Assert.Empty(await _tasks.GetCompletionsAsync(DateTime.UnixEpoch));
     }
 
     [Fact]
-    public void Deleting_a_task_removes_nested_subtasks()
+    public async Task Deleting_a_task_removes_nested_subtasks()
     {
-        var parent = _tasks.Add(new TodoTask { Title = "Move" });
-        var child = _tasks.Add(new TodoTask { Title = "Pack", ParentId = parent.Id });
-        var grandchild = _tasks.Add(new TodoTask { Title = "Kitchen", ParentId = child.Id });
+        var parent = await _tasks.AddAsync(new TodoTask { Title = "Move" });
+        var child = await _tasks.AddAsync(new TodoTask { Title = "Pack", ParentId = parent.Id });
+        var grandchild = await _tasks.AddAsync(new TodoTask { Title = "Kitchen", ParentId = child.Id });
 
-        _tasks.Delete(parent.Id);
+        await _tasks.DeleteAsync(parent.Id);
 
-        Assert.Null(_tasks.Get(child.Id));
-        Assert.Null(_tasks.Get(grandchild.Id));
+        Assert.Null(await _tasks.GetAsync(child.Id));
+        Assert.Null(await _tasks.GetAsync(grandchild.Id));
     }
 
     [Fact]
-    public void Deleting_a_project_moves_its_tasks_to_the_inbox()
+    public async Task Deleting_a_project_moves_its_tasks_to_the_inbox()
     {
-        var school = _tasks.AddProject("School");
-        var task = _tasks.Add(new TodoTask { Title = "Study", ProjectId = school.Id });
+        var school = await _tasks.AddProjectAsync("School");
+        var task = await _tasks.AddAsync(new TodoTask { Title = "Study", ProjectId = school.Id });
 
-        _tasks.DeleteProject(school.Id);
+        await _tasks.DeleteProjectAsync(school.Id);
 
-        Assert.Null(_tasks.Get(task.Id)!.ProjectId);
-        _tasks.CountOpenByProject(out var inbox);
-        Assert.Equal(1, inbox);
+        Assert.Null((await _tasks.GetAsync(task.Id))!.ProjectId);
+        Assert.Equal(1, (await _tasks.GetCountsAsync(Today)).Inbox);
     }
 
     [Fact]
-    public void Query_sorts_by_date_then_time_then_priority()
+    public async Task Query_sorts_by_date_then_time_then_priority()
     {
-        _tasks.Add(new TodoTask { Title = "c", DueDate = Today, Priority = Priority.P4 });
-        _tasks.Add(new TodoTask { Title = "b", DueDate = Today, Priority = Priority.P1 });
-        _tasks.Add(new TodoTask { Title = "a", DueDate = Today, DueTime = new TimeOnly(9, 0) });
-        _tasks.Add(new TodoTask { Title = "d", DueDate = Today.AddDays(1) });
-        _tasks.Add(new TodoTask { Title = "e" });
+        await _tasks.AddAsync(new TodoTask { Title = "c", DueDate = Today, Priority = Priority.P4 });
+        await _tasks.AddAsync(new TodoTask { Title = "b", DueDate = Today, Priority = Priority.P1 });
+        await _tasks.AddAsync(new TodoTask { Title = "a", DueDate = Today, DueTime = new TimeOnly(9, 0) });
+        await _tasks.AddAsync(new TodoTask { Title = "d", DueDate = Today.AddDays(1) });
+        await _tasks.AddAsync(new TodoTask { Title = "e" });
 
-        var titles = _tasks.Query(new TaskQuery()).Select(t => t.Title);
+        var titles = (await _tasks.QueryAsync(new TaskQuery())).Select(t => t.Title);
 
         Assert.Equal(new[] { "a", "b", "c", "d", "e" }, titles);
     }
 
     [Fact]
-    public void Today_view_includes_overdue_tasks()
+    public async Task Today_view_includes_overdue_tasks()
     {
-        _tasks.Add(new TodoTask { Title = "late", DueDate = Today.AddDays(-2) });
-        _tasks.Add(new TodoTask { Title = "now", DueDate = Today });
-        _tasks.Add(new TodoTask { Title = "later", DueDate = Today.AddDays(2) });
+        await _tasks.AddAsync(new TodoTask { Title = "late", DueDate = Today.AddDays(-2) });
+        await _tasks.AddAsync(new TodoTask { Title = "now", DueDate = Today });
+        await _tasks.AddAsync(new TodoTask { Title = "later", DueDate = Today.AddDays(2) });
 
-        var titles = _tasks.Query(new TaskQuery { DueTo = Today }).Select(t => t.Title).ToList();
+        var titles = (await _tasks.QueryAsync(new TaskQuery { DueTo = Today })).Select(t => t.Title).ToList();
 
         Assert.Equal(new[] { "late", "now" }, titles);
-        Assert.Equal(2, _tasks.CountDueBy(Today));
+        Assert.Equal(2, (await _tasks.GetCountsAsync(Today)).DueByToday);
     }
 
     [Fact]
-    public void Labels_are_normalized()
+    public async Task Labels_are_normalized_and_filterable()
     {
-        var task = _tasks.Add(new TodoTask { Title = "x", Labels = ["@urgent", "Urgent", " school "] });
+        var task = await _tasks.AddAsync(new TodoTask { Title = "x", Labels = ["@urgent", "Urgent", " school "] });
 
         Assert.Equal(new[] { "urgent", "school" }, task.Labels);
+        Assert.Single(await _tasks.QueryAsync(new TaskQuery { Label = "SCHOOL" }));
+        Assert.Equal(new[] { "school", "urgent" }, await _tasks.GetLabelsAsync());
+    }
+
+    [Fact]
+    public async Task Users_never_see_each_others_tasks()
+    {
+        var mine = await _tasks.AddAsync(new TodoTask { Title = "Alice's secret" });
+        var project = await _tasks.AddProjectAsync("Alice's project");
+        var bob = For("bob");
+
+        Assert.Null(await bob.GetAsync(mine.Id));
+        Assert.Empty(await bob.QueryAsync(new TaskQuery()));
+        Assert.Empty(await bob.GetProjectsAsync());
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => bob.CompleteAsync(mine.Id));
+        await bob.DeleteAsync(mine.Id);
+        Assert.NotNull(await _tasks.GetAsync(mine.Id));
+
+        // Bob can't file a task into Alice's project either.
+        var sneaky = await bob.AddAsync(new TodoTask { Title = "sneaky", ProjectId = project.Id });
+        Assert.Null(sneaky.ProjectId);
+    }
+
+    [Fact]
+    public async Task Changes_are_published_for_the_owner()
+    {
+        var published = new List<string>();
+        _db.Hub.Changed += published.Add;
+
+        await _tasks.AddAsync(new TodoTask { Title = "ping" });
+
+        Assert.Equal(new[] { "alice" }, published);
     }
 }
 
-public class HabitServiceTests
+public sealed class HabitServiceTests : IDisposable
 {
     private static readonly DateOnly Monday = new(2026, 11, 30);
 
+    private readonly TestDatabase _db = new();
     private readonly FixedClock _clock = new(Monday.ToDateTime(new TimeOnly(8, 0)));
     private readonly HabitService _habits;
 
-    public HabitServiceTests() => _habits = new HabitService(new DataStore(path: null), _clock);
+    public HabitServiceTests() => _habits = For("alice");
+
+    private HabitService For(string user) => new(_db.Factory, new TestUser(user), _clock, _db.Hub);
+
+    public void Dispose() => _db.Dispose();
 
     [Fact]
-    public void Check_ins_refresh_the_cached_streak()
+    public async Task Check_ins_refresh_the_cached_streak()
     {
-        var habit = _habits.Create(new Habit { Name = "Read", StartDate = Monday });
+        var habit = await _habits.CreateAsync(new Habit { Name = "Read", StartDate = Monday });
         for (var i = 0; i < 3; i++)
         {
-            _habits.AddCheckIns(habit.Id, Monday.AddDays(i), 1);
-            _clock.Now = _clock.Now.AddDays(1); // live through each day
+            await _habits.AddCheckInsAsync(habit.Id, Monday.AddDays(i), 1);
+            _clock.LocalNow = _clock.LocalNow.AddDays(1); // live through each day
         }
 
-        var stored = _habits.Get(habit.Id)!;
+        var stored = (await _habits.GetAsync(habit.Id))!;
 
-        Assert.Equal(3, stored.Stats.CurrentStreak);
-        Assert.Equal(3, _habits.GetStatus(stored, Monday.AddDays(3)).Streak);
-        Assert.Equal(0, _habits.GetStatus(stored, Monday.AddDays(4)).Streak); // a day was missed
+        Assert.Equal(3, stored.CurrentStreak);
+        Assert.Equal(3, stored.EffectiveStreak(Monday.AddDays(3)));
+        Assert.Equal(0, stored.EffectiveStreak(Monday.AddDays(4))); // a day was missed
     }
 
     [Fact]
-    public void Status_counts_the_current_period()
+    public async Task Overview_counts_the_current_period_in_one_load()
     {
-        var habit = _habits.Create(new Habit { Name = "Gym", StartDate = Monday, Recurrence = Recurrence.Weekly, TimesPerPeriod = 3 });
-        _habits.AddCheckIns(habit.Id, Monday, 1);
-        _habits.AddCheckIns(habit.Id, Monday.AddDays(2), 1);
+        var gym = await _habits.CreateAsync(new Habit { Name = "Gym", StartDate = Monday, Recurrence = Recurrence.Weekly, TimesPerPeriod = 3 });
+        var read = await _habits.CreateAsync(new Habit { Name = "Read", StartDate = Monday });
+        await _habits.AddCheckInsAsync(gym.Id, Monday, 1);
+        await _habits.AddCheckInsAsync(gym.Id, Monday.AddDays(2), 1);
+        await _habits.AddCheckInsAsync(read.Id, Monday.AddDays(3), 1);
 
-        var status = _habits.GetStatus(_habits.Get(habit.Id)!, Monday.AddDays(3));
+        var overview = await _habits.GetOverviewAsync(Monday.AddDays(3));
+        var gymStatus = overview.Single(o => o.Habit.Id == gym.Id);
+        var readStatus = overview.Single(o => o.Habit.Id == read.Id);
 
-        Assert.Equal(2, status.Done);
-        Assert.Equal(3, status.Target);
-        Assert.False(status.IsComplete);
+        Assert.Equal(2, gymStatus.Status.Done);
+        Assert.Equal(3, gymStatus.Status.Target);
+        Assert.False(gymStatus.Status.IsComplete);
+        Assert.Equal(2, gymStatus.Recent.Count);
+        Assert.True(readStatus.Status.IsComplete);
+        Assert.Equal(1, readStatus.TodayCount(Monday.AddDays(3)));
     }
 
     [Fact]
-    public void Check_ins_never_go_negative()
+    public async Task Check_ins_never_go_negative_and_zero_removes_the_row()
     {
-        var habit = _habits.Create(new Habit { Name = "Meditate", StartDate = Monday });
-        _habits.AddCheckIns(habit.Id, Monday, -3);
+        var habit = await _habits.CreateAsync(new Habit { Name = "Meditate", StartDate = Monday });
+        await _habits.AddCheckInsAsync(habit.Id, Monday, 1);
+        await _habits.AddCheckInsAsync(habit.Id, Monday, -3);
 
-        Assert.Equal(0, _habits.GetCount(habit.Id, Monday));
+        Assert.Empty(await _habits.GetEntriesAsync(habit.Id, Monday, Monday));
     }
 
     [Fact]
-    public void Day_specific_habits_always_need_one_check_in()
+    public async Task Bulk_check_ins_recount_once()
     {
-        var habit = _habits.Create(new Habit
+        var habit = await _habits.CreateAsync(new Habit { Name = "Read", StartDate = Monday.AddDays(-10) });
+        var history = Enumerable.Range(1, 10).ToDictionary(i => Monday.AddDays(-i), _ => 1);
+
+        await _habits.SetCheckInsAsync(habit.Id, history);
+
+        Assert.Equal(10, (await _habits.GetAsync(habit.Id))!.CurrentStreak);
+        Assert.Equal(10, (await _habits.GetSummaryAsync(habit.Id, Monday)).TotalCheckIns);
+    }
+
+    [Fact]
+    public async Task Day_specific_habits_always_need_one_check_in()
+    {
+        var habit = await _habits.CreateAsync(new Habit
         {
             Name = "Gym",
             Recurrence = Recurrence.OnDays(Weekdays.Monday | Weekdays.Wednesday),
@@ -202,74 +339,135 @@ public class HabitServiceTests
         Assert.Equal(1, habit.TimesPerPeriod);
         Assert.Equal(Monday, habit.StartDate);
     }
-}
 
-public class DataStoreTests
-{
     [Fact]
-    public void Data_survives_a_restart()
+    public async Task Users_never_see_each_others_habits()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"carpe-diem-{Guid.NewGuid():N}.json");
-        var clock = new FixedClock(new DateTime(2026, 12, 6, 9, 0, 0));
-        try
-        {
-            Guid habitId, taskId;
-            using (var store = new DataStore(path))
-            {
-                var habits = new HabitService(store, clock);
-                var tasks = new TaskService(store);
+        var habit = await _habits.CreateAsync(new Habit { Name = "Alice's habit", StartDate = Monday });
+        var bob = For("bob");
 
-                habitId = habits.Create(new Habit { Name = "Gym", Recurrence = Recurrence.OnDays(Weekdays.Monday | Weekdays.Thursday) }).Id;
-                habits.AddCheckIns(habitId, new DateOnly(2026, 12, 3), 1);
-
-                var project = tasks.AddProject("School");
-                taskId = tasks.Add(new TodoTask
-                {
-                    Title = "Pay rent",
-                    ProjectId = project.Id,
-                    DueDate = new DateOnly(2026, 12, 31),
-                    DueTime = new TimeOnly(9, 30),
-                    Priority = Priority.P2,
-                    Recurrence = new Recurrence(Frequency.Monthly),
-                    Labels = ["bills"],
-                }).Id;
-            }
-
-            using var reopened = new DataStore(path);
-            var habit = new HabitService(reopened, clock).Get(habitId)!;
-            var task = new TaskService(reopened).Get(taskId)!;
-
-            Assert.Equal("Gym", habit.Name);
-            Assert.Equal("W1:Mon,Thu", habit.Recurrence.ToString());
-            Assert.Equal(1, new HabitService(reopened, clock).GetCount(habitId, new DateOnly(2026, 12, 3)));
-            Assert.Equal(Priority.P2, task.Priority);
-            Assert.Equal(new TimeOnly(9, 30), task.DueTime);
-            Assert.Equal("M1@31", task.Recurrence!.ToString());
-            Assert.Equal("bills", Assert.Single(task.Labels));
-            Assert.NotNull(task.ProjectId);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.Null(await bob.GetAsync(habit.Id));
+        Assert.Empty(await bob.GetOverviewAsync(Monday));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => bob.AddCheckInsAsync(habit.Id, Monday, 1));
+        Assert.Empty(await bob.GetEntriesAsync(habit.Id, Monday, Monday));
     }
 
     [Fact]
-    public void Unreadable_file_is_set_aside_instead_of_crashing()
+    public async Task Deleting_a_habit_removes_its_history()
     {
-        var dir = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(dir.FullName, "data.json");
-        File.WriteAllText(path, "{ not json");
-        try
-        {
-            using var store = new DataStore(path);
+        var habit = await _habits.CreateAsync(new Habit { Name = "Read", StartDate = Monday });
+        await _habits.AddCheckInsAsync(habit.Id, Monday, 1);
 
-            Assert.Empty(new TaskService(store).Query(new TaskQuery()));
-            Assert.Single(Directory.GetFiles(dir.FullName, "data.json.unreadable-*"));
-        }
-        finally
+        await _habits.DeleteAsync(habit.Id);
+
+        await using var db = _db.Factory.CreateDbContext();
+        Assert.Empty(db.HabitEntries);
+    }
+}
+
+public sealed class AccountDataServiceTests : IDisposable
+{
+    private static readonly DateOnly Today = new(2026, 12, 6);
+
+    private readonly TestDatabase _db = new();
+    private readonly FixedClock _clock = new(new DateTime(2026, 12, 6, 9, 0, 0));
+
+    public void Dispose() => _db.Dispose();
+
+    [Fact]
+    public async Task Backup_restores_into_another_account_with_fresh_ids()
+    {
+        var alice = new TestUser("alice");
+        var habits = new HabitService(_db.Factory, alice, _clock, _db.Hub);
+        var tasks = new TaskService(_db.Factory, alice, _clock, _db.Hub);
+
+        var habit = await habits.CreateAsync(new Habit { Name = "Gym", Recurrence = Recurrence.OnDays(Weekdays.Monday | Weekdays.Thursday) });
+        await habits.AddCheckInsAsync(habit.Id, new DateOnly(2026, 12, 3), 1);
+        var project = await tasks.AddProjectAsync("School");
+        var parent = await tasks.AddAsync(new TodoTask { Title = "Report", ProjectId = project.Id, Recurrence = new Recurrence(Frequency.Monthly), DueDate = Today });
+        await tasks.AddAsync(new TodoTask { Title = "Intro", ParentId = parent.Id });
+
+        var backup = await new AccountDataService(_db.Factory, alice, _db.Hub).ExportAsync();
+
+        var bob = new TestUser("bob");
+        await new AccountDataService(_db.Factory, bob, _db.Hub).ImportAsync(new MemoryStream(backup));
+
+        var bobHabits = new HabitService(_db.Factory, bob, _clock, _db.Hub);
+        var bobTasks = new TaskService(_db.Factory, bob, _clock, _db.Hub);
+        var restoredHabit = Assert.Single(await bobHabits.GetHabitsAsync());
+        var restoredTasks = await bobTasks.QueryAsync(new TaskQuery { IncludeSubtasks = true });
+        var restoredParent = restoredTasks.Single(t => t.Title == "Report");
+        var restoredChild = restoredTasks.Single(t => t.Title == "Intro");
+
+        Assert.NotEqual(habit.Id, restoredHabit.Id);
+        Assert.Equal("W1:Mon,Thu", restoredHabit.Recurrence.ToString());
+        Assert.Single(await bobHabits.GetEntriesAsync(restoredHabit.Id, DateOnly.MinValue, DateOnly.MaxValue));
+        Assert.Equal(restoredParent.Id, restoredChild.ParentId);
+        Assert.Equal(Assert.Single(await bobTasks.GetProjectsAsync()).Id, restoredParent.ProjectId);
+
+        // Alice's data is untouched.
+        Assert.Single(await habits.GetHabitsAsync());
+    }
+
+    [Fact]
+    public async Task Delete_all_only_touches_the_current_user()
+    {
+        var aliceHabits = new HabitService(_db.Factory, new TestUser("alice"), _clock, _db.Hub);
+        var bobHabits = new HabitService(_db.Factory, new TestUser("bob"), _clock, _db.Hub);
+        await aliceHabits.CreateAsync(new Habit { Name = "A" });
+        await bobHabits.CreateAsync(new Habit { Name = "B" });
+
+        var alice = new AccountDataService(_db.Factory, new TestUser("alice"), _db.Hub);
+        await alice.DeleteAllAsync();
+
+        Assert.True(await alice.IsEmptyAsync());
+        Assert.Single(await bobHabits.GetHabitsAsync());
+    }
+
+    [Fact]
+    public async Task Deleting_an_account_cascades_to_its_data()
+    {
+        var habits = new HabitService(_db.Factory, new TestUser("alice"), _clock, _db.Hub);
+        var tasks = new TaskService(_db.Factory, new TestUser("alice"), _clock, _db.Hub);
+        await habits.CreateAsync(new Habit { Name = "A" });
+        await tasks.AddAsync(new TodoTask { Title = "T" });
+
+        await using (var db = _db.Factory.CreateDbContext())
         {
-            dir.Delete(recursive: true);
+            db.Users.Remove(await db.Users.SingleAsync(u => u.Id == "alice"));
+            await db.SaveChangesAsync();
         }
+
+        await using var check = _db.Factory.CreateDbContext();
+        Assert.Empty(check.Habits);
+        Assert.Empty(check.Tasks);
+    }
+}
+
+public class DatabaseSetupTests
+{
+    [Fact]
+    public void Supabase_style_links_become_npgsql_connection_strings()
+    {
+        var normalized = DatabaseSetup.NormalizePostgres(
+            "postgresql://postgres.abcd:p%40ss@aws-0-ca-central-1.pooler.supabase.com:5432/postgres");
+
+        var builder = new Npgsql.NpgsqlConnectionStringBuilder(normalized);
+        Assert.Equal("aws-0-ca-central-1.pooler.supabase.com", builder.Host);
+        Assert.Equal(5432, builder.Port);
+        Assert.Equal("postgres", builder.Database);
+        Assert.Equal("postgres.abcd", builder.Username);
+        Assert.Equal("p@ss", builder.Password);
+        Assert.Equal(Npgsql.SslMode.Require, builder.SslMode);
+    }
+
+    [Fact]
+    public void Npgsql_connection_strings_pass_through()
+    {
+        const string connection = "Host=localhost;Database=carpe;Username=me;Password=pw";
+
+        Assert.Equal(connection, DatabaseSetup.NormalizePostgres(connection));
+        Assert.True(DatabaseSetup.IsSqlite("Data Source=carpe-diem.db"));
+        Assert.False(DatabaseSetup.IsSqlite(connection));
     }
 }

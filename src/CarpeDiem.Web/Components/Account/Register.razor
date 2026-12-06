@@ -1,0 +1,96 @@
+@page "/account/register"
+@layout AuthLayout
+@using System.ComponentModel.DataAnnotations
+@using CarpeDiem.Data
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<AppUser> SignIn
+@inject UserManager<AppUser> Users
+@inject NavigationManager Nav
+
+<PageTitle>Create account · Carpe Diem</PageTitle>
+
+<h1>Create your account</h1>
+<p class="auth-lead">Free, private, and yours. Takes ten seconds.</p>
+
+@if (_errors.Count > 0)
+{
+    <div class="form-alert" role="alert">
+        @foreach (var error in _errors)
+        {
+            <p>@error</p>
+        }
+    </div>
+}
+
+<ExternalButtons ReturnUrl="@ReturnUrl" />
+
+<EditForm Model="Input" method="post" OnValidSubmit="RegisterAsync" FormName="register" class="auth-form">
+    <DataAnnotationsValidator />
+    <label>
+        <span>First name</span>
+        <InputText @bind-Value="Input.Name" autocomplete="given-name" placeholder="Diego" />
+        <ValidationMessage For="() => Input.Name" />
+    </label>
+    <label>
+        <span>Email</span>
+        <InputText @bind-Value="Input.Email" type="email" autocomplete="email" placeholder="you@example.com" />
+        <ValidationMessage For="() => Input.Email" />
+    </label>
+    <label>
+        <span>Password</span>
+        <InputText @bind-Value="Input.Password" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+        <ValidationMessage For="() => Input.Password" />
+    </label>
+    <button type="submit" class="btn primary block">Create account</button>
+</EditForm>
+
+<p class="auth-switch">Already have an account? <a href="@($"account/login{(string.IsNullOrEmpty(ReturnUrl) ? "" : $"?returnUrl={Uri.EscapeDataString(ReturnUrl)}")}")">Sign in</a></p>
+
+@code {
+    [SupplyParameterFromForm] private RegisterInput Input { get; set; } = new();
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    private List<string> _errors = [];
+
+    private async Task RegisterAsync()
+    {
+        var email = Input.Email.Trim();
+        var user = new AppUser
+        {
+            UserName = email,
+            Email = email,
+            DisplayName = Input.Name.Trim(),
+            TimeZone = HttpContext.Request.Cookies[CarpeDiem.Web.Services.AppClaims.TimeZoneCookie],
+        };
+
+        var result = await Users.CreateAsync(user, Input.Password);
+        if (!result.Succeeded)
+        {
+            _errors = result.Errors.Select(e => e.Code switch
+            {
+                "DuplicateUserName" or "DuplicateEmail" => "There's already an account with that email. Try signing in.",
+                _ => e.Description,
+            }).Distinct().ToList();
+            return;
+        }
+
+        await SignIn.SignInAsync(user, isPersistent: true);
+        Nav.NavigateTo(AccountEndpoints.SafeReturnUrl(ReturnUrl).TrimStart('~'), forceLoad: true);
+    }
+
+    private sealed class RegisterInput
+    {
+        [Required(ErrorMessage = "What should we call you?")]
+        [StringLength(80)]
+        public string Name { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Enter your email.")]
+        [EmailAddress(ErrorMessage = "That doesn't look like an email.")]
+        public string Email { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Choose a password.")]
+        [StringLength(100, MinimumLength = 8, ErrorMessage = "Use at least 8 characters.")]
+        public string Password { get; set; } = string.Empty;
+    }
+}

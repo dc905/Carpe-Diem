@@ -1,6 +1,6 @@
 <div class="modal-backdrop" @onclick="Close">
     <div class="modal @(Wide ? "wide" : null)" role="dialog" aria-modal="true" aria-label="@Title"
-         @onclick:stopPropagation tabindex="-1" @onkeydown="OnKeyDown">
+         @onclick:stopPropagation tabindex="-1" @onkeydown="OnKeyDown" @ref="_dialog">
         <header class="modal-header">
             <h2>@Title</h2>
             <button class="icon-btn" @onclick="Close" aria-label="Close"><Icon Name="x" /></button>
@@ -21,6 +21,24 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public RenderFragment? Footer { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _dialog;
+
+    // Focus the dialog when it opens so Escape works straight away.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                await _dialog.FocusAsync(preventScroll: true);
+            }
+            catch (JSException)
+            {
+                // The dialog closed before it could take focus.
+            }
+        }
+    }
 
     private Task Close() => OnClose.InvokeAsync();
 

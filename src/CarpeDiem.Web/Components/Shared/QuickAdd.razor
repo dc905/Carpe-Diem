@@ -3,8 +3,8 @@
 @inject IClock Clock
 
 @* One-line natural-language entry for tasks and habits, with a live preview of what was understood. *@
-<form class="quick-add" @onsubmit="Submit" @onsubmit:preventDefault>
-    <div class="quick-add-row">
+<form class="composer" @onsubmit="Submit" @onsubmit:preventDefault>
+    <div class="composer-row">
         @if (AllowModeSwitch)
         {
             <div class="mode-switch" role="tablist">
@@ -14,7 +14,7 @@
         }
         <input class="quick-input" @bind="Text" @bind:event="oninput" aria-label="Quick add"
                placeholder="@(_habitMode ? "Gym every mon wed thu  ·  Read 3x/week  ·  Drink water 8x" : "Submit lab tomorrow 5pm p1 #school @urgent")" />
-        <button class="btn primary" type="submit" disabled="@string.IsNullOrWhiteSpace(Text)">Add</button>
+        <button class="btn primary" type="submit" disabled="@(string.IsNullOrWhiteSpace(Text) || _saving)">Add</button>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(Text))
@@ -48,7 +48,7 @@
                 }
                 @if (_task.Project is { } project)
                 {
-                    <span class="chip"><Icon Name="hash" Size="14" /> @project@(Tasks.FindProject(project) is null ? " (new)" : "")</span>
+                    <span class="chip"><Icon Name="hash" Size="14" /> @project</span>
                 }
                 @foreach (var label in _task.Labels)
                 {
@@ -68,6 +68,7 @@
     [Parameter] public string? DefaultLabel { get; set; }
 
     private bool _habitMode;
+    private bool _saving;
     private string _text = string.Empty;
     private TaskDraft? _task;
     private HabitDraft? _habit;
@@ -111,51 +112,65 @@
         }
     }
 
-    private void Submit()
+    private async Task Submit()
     {
         Parse();
-        if (_habitMode && _habit is not null)
-        {
-            Habits.Create(new Habit
-            {
-                Name = _habit.Name,
-                Recurrence = _habit.Recurrence,
-                TimesPerPeriod = _habit.TimesPerPeriod,
-                StartDate = Today,
-                Icon = HabitPalette.GuessIcon(_habit.Name),
-                Color = HabitPalette.Next(Habits.GetHabits(includeArchived: true).Count),
-            });
-        }
-        else if (_task is not null)
-        {
-            var projectId = _task.Project is { } name
-                ? (Tasks.FindProject(name) ?? Tasks.AddProject(name)).Id
-                : DefaultProjectId;
-
-            var labels = _task.Labels.ToList();
-            if (DefaultLabel is not null && !labels.Contains(DefaultLabel, StringComparer.OrdinalIgnoreCase))
-            {
-                labels.Add(DefaultLabel);
-            }
-
-            Tasks.Add(new TodoTask
-            {
-                Title = _task.Title,
-                Priority = _task.Priority ?? Priority.P4,
-                ProjectId = projectId,
-                DueDate = _task.DueDate ?? DefaultDue,
-                DueTime = _task.DueTime,
-                Recurrence = _task.Recurrence,
-                Labels = labels,
-            });
-        }
-        else
+        if (_saving)
         {
             return;
         }
 
-        _text = string.Empty;
-        _task = null;
-        _habit = null;
+        _saving = true;
+        try
+        {
+            if (_habitMode && _habit is not null)
+            {
+                var count = (await Habits.GetHabitsAsync(includeArchived: true)).Count;
+                await Habits.CreateAsync(new Habit
+                {
+                    Name = _habit.Name,
+                    Recurrence = _habit.Recurrence,
+                    TimesPerPeriod = _habit.TimesPerPeriod,
+                    StartDate = Today,
+                    Icon = HabitPalette.GuessIcon(_habit.Name),
+                    Color = HabitPalette.Next(count),
+                });
+            }
+            else if (_task is not null)
+            {
+                var projectId = _task.Project is { } name
+                    ? (await Tasks.FindProjectAsync(name) ?? await Tasks.AddProjectAsync(name)).Id
+                    : DefaultProjectId;
+
+                var labels = _task.Labels.ToList();
+                if (DefaultLabel is not null && !labels.Contains(DefaultLabel, StringComparer.OrdinalIgnoreCase))
+                {
+                    labels.Add(DefaultLabel);
+                }
+
+                await Tasks.AddAsync(new TodoTask
+                {
+                    Title = _task.Title,
+                    Priority = _task.Priority ?? Priority.P4,
+                    ProjectId = projectId,
+                    DueDate = _task.DueDate ?? DefaultDue,
+                    DueTime = _task.DueTime,
+                    Recurrence = _task.Recurrence,
+                    Labels = labels,
+                });
+            }
+            else
+            {
+                return;
+            }
+
+            _text = string.Empty;
+            _task = null;
+            _habit = null;
+        }
+        finally
+        {
+            _saving = false;
+        }
     }
 }

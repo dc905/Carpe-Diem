@@ -43,23 +43,15 @@
     /// <summary>Check-ins that make a single day "full" (only daily habits have a per-day target).</summary>
     private int DailyTarget => Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 } ? Habit.TimesPerPeriod : 1;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         _start = Today.StartOfWeek().AddDays(-7 * (Weeks - 1));
-        _entries = Habits.GetEntries(Habit.Id, _start, Today);
+        _entries = await Habits.GetEntriesAsync(Habit.Id, _start, Today);
     }
 
     private int Level(int count) => count <= 0 ? 0 : Math.Clamp((int)Math.Ceiling(4.0 * count / DailyTarget), 1, 4);
 
-    private void Toggle(DateOnly day, int count)
-    {
-        if (count >= DailyTarget)
-        {
-            Habits.SetCheckIns(Habit.Id, day, 0);
-        }
-        else
-        {
-            Habits.AddCheckIns(Habit.Id, day, 1);
-        }
-    }
+    private Task Toggle(DateOnly day, int count) => count >= DailyTarget
+        ? Habits.SetCheckInsAsync(Habit.Id, day, 0)
+        : Habits.AddCheckInsAsync(Habit.Id, day, 1);
 }

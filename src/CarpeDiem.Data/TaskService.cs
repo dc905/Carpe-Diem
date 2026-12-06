@@ -1,23 +1,35 @@
 using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Models;
-using CarpeDiem.Core.Scheduling;
+using CarpeDiem.Core.Rules;
+using Microsoft.EntityFrameworkCore;
 
 namespace CarpeDiem.Data;
 
-public sealed class TaskService(DataStore store) : ITaskService
+/// <summary>Tasks and projects for the signed-in user, stored with EF Core. Every query is filtered by user.</summary>
+public sealed class TaskService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    ICurrentUser user,
+    IClock clock,
+    ChangeHub changes) : ITaskService
 {
-    private static readonly string[] ProjectPalette =
-        ["#4f7cac", "#e2673a", "#3d9970", "#9b59b6", "#d4a017", "#c0392b", "#16a085", "#7f8c8d"];
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public TodoTask? Get(Guid id) => store.Read(s => s.Tasks.TryGetValue(id, out var t) ? t.Clone() : null);
+    private string UserId => user.UserId;
 
-    public IReadOnlyList<TodoTask> Query(TaskQuery query) => store.Read(s =>
+    public async Task<TodoTask?> GetAsync(Guid id)
     {
-        IEnumerable<TodoTask> tasks = s.Tasks.Values;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await MyTasks(db).AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
+    }
+
+    public async Task<IReadOnlyList<TodoTask>> QueryAsync(TaskQuery query)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var tasks = MyTasks(db).AsNoTracking();
 
         if (!query.IncludeSubtasks)
         {
-            tasks = tasks.Where(t => t.ParentId is null);
+            tasks = tasks.Where(t => t.ParentId == null);
         }
 
         if (query.OnlyCompleted)
@@ -31,7 +43,7 @@ public sealed class TaskService(DataStore store) : ITaskService
 
         if (query.InboxOnly)
         {
-            tasks = tasks.Where(t => t.ProjectId is null);
+            tasks = tasks.Where(t => t.ProjectId == null);
         }
 
         if (query.ProjectId is { } projectId)
@@ -39,378 +51,335 @@ public sealed class TaskService(DataStore store) : ITaskService
             tasks = tasks.Where(t => t.ProjectId == projectId);
         }
 
-        if (!string.IsNullOrWhiteSpace(query.Label))
-        {
-            tasks = tasks.Where(t => t.Labels.Contains(query.Label, StringComparer.OrdinalIgnoreCase));
-        }
-
-        if (query.HasDueDate || query.DueFrom is not null || query.DueTo is not null)
-        {
-            tasks = tasks.Where(t => t.DueDate is not null);
-        }
-
         if (query.DueFrom is { } from)
         {
-            tasks = tasks.Where(t => t.DueDate >= from);
+            tasks = tasks.Where(t => t.DueDate != null && t.DueDate >= from);
         }
 
         if (query.DueTo is { } to)
         {
-            tasks = tasks.Where(t => t.DueDate <= to);
+            tasks = tasks.Where(t => t.DueDate != null && t.DueDate <= to);
+        }
+
+        if (query.OnlyCompleted)
+        {
+            tasks = tasks.OrderByDescending(t => t.CompletedAt).Take(500);
+        }
+
+        IEnumerable<TodoTask> result = await tasks.ToListAsync();
+
+        // Labels are stored in one column and search should behave the same on every database,
+        // so these two filters run in memory on the already-narrowed list.
+        if (!string.IsNullOrWhiteSpace(query.Label))
+        {
+            result = result.Where(t => t.Labels.Contains(query.Label, StringComparer.OrdinalIgnoreCase));
         }
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             var term = query.Search.Trim();
-            tasks = tasks.Where(t =>
-                t.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                (t.Description?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                t.Labels.Any(l => l.Contains(term, StringComparison.OrdinalIgnoreCase)));
+            result = result.Where(t => TaskRules.Matches(t, term));
         }
 
-        var sorted = query.OnlyCompleted
-            ? tasks.OrderByDescending(t => t.CompletedAt)
-            : tasks.OrderBy(t => t, TaskOrder.Instance);
+        return query.OnlyCompleted ? result.ToList() : result.Order(TaskRules.Order).ToList();
+    }
 
-        return sorted.Select(t => t.Clone()).ToList();
-    });
-
-    public IReadOnlyList<TodoTask> GetSubtasks(Guid parentId) => store.Read(s =>
-        s.Tasks.Values
-            .Where(t => t.ParentId == parentId)
-            .OrderBy(t => t.IsCompleted)
-            .ThenBy(t => t.Order)
-            .ThenBy(t => t.CreatedAt)
-            .Select(t => t.Clone())
-            .ToList());
-
-    public IReadOnlyDictionary<Guid, (int Done, int Total)> GetSubtaskProgress() => store.Read(s =>
+    public async Task<IReadOnlyList<TodoTask>> GetSubtasksAsync(Guid parentId)
     {
-        var result = new Dictionary<Guid, (int Done, int Total)>();
-        foreach (var task in s.Tasks.Values)
-        {
-            if (task.ParentId is { } parent)
-            {
-                var (done, total) = result.GetValueOrDefault(parent);
-                result[parent] = (done + (task.IsCompleted ? 1 : 0), total + 1);
-            }
-        }
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await MyTasks(db)
+            .Where(t => t.ParentId == parentId)
+            .OrderBy(t => t.IsCompleted).ThenBy(t => t.Order).ThenBy(t => t.CreatedAt)
+            .AsNoTracking()
+            .ToListAsync();
+    }
 
-        return result;
-    });
+    public async Task<IReadOnlyDictionary<Guid, (int Done, int Total)>> GetSubtaskProgressAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var rows = await MyTasks(db)
+            .Where(t => t.ParentId != null)
+            .GroupBy(t => t.ParentId!.Value)
+            .Select(g => new { Parent = g.Key, Done = g.Count(t => t.IsCompleted), Total = g.Count() })
+            .ToListAsync();
+        return rows.ToDictionary(r => r.Parent, r => (r.Done, r.Total));
+    }
 
-    public TodoTask Add(TodoTask task)
+    public async Task<TodoTask> AddAsync(TodoTask task)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(task.Title);
-        return store.Write(s =>
+        TodoTask stored = null!;
+        await WriteAsync(async db =>
         {
-            var stored = Sanitize(s, task.Clone());
-            if (s.Tasks.ContainsKey(stored.Id))
-            {
-                stored.Id = Guid.NewGuid();
-            }
-
+            stored = TaskRules.Sanitize(task.Clone());
+            stored.Id = Guid.NewGuid();
+            stored.UserId = UserId;
             stored.CreatedAt = DateTime.UtcNow;
-            stored.Order = s.Tasks.Count == 0 ? 0 : s.Tasks.Values.Max(t => t.Order) + 1;
             stored.IsCompleted = false;
             stored.CompletedAt = null;
-            s.Tasks[stored.Id] = stored;
-            return stored.Clone();
+            stored.Order = (await MyTasks(db).MaxAsync(t => (int?)t.Order) ?? -1) + 1;
+
+            if (stored.ParentId is { } parentId)
+            {
+                var parent = await MyTasks(db).AsNoTracking().FirstOrDefaultAsync(t => t.Id == parentId);
+                stored.ParentId = parent?.Id;
+                stored.ProjectId = parent?.ProjectId ?? stored.ProjectId;
+            }
+
+            stored.ProjectId = await OwnProjectOrNull(db, stored.ProjectId);
+            if (stored.Recurrence is not null && stored.DueDate is null)
+            {
+                stored.DueDate = stored.Recurrence.FirstOnOrAfter(clock.Today);
+            }
+
+            db.Tasks.Add(stored);
         });
+        return stored;
     }
 
-    public void Update(TodoTask task)
+    public Task UpdateAsync(TodoTask task)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(task.Title);
-        store.Write(s =>
+        return WriteAsync(async db =>
         {
-            var existing = Find(s, task.Id);
-            var updated = Sanitize(s, task.Clone());
-            updated.CreatedAt = existing.CreatedAt;
+            var existing = await Find(db, task.Id);
+            var clean = TaskRules.Sanitize(task.Clone());
 
-            // Sub-tasks follow their parent's project.
-            if (updated.ProjectId != existing.ProjectId)
+            existing.Title = clean.Title;
+            existing.Description = clean.Description;
+            existing.Priority = clean.Priority;
+            existing.DueDate = clean.DueDate;
+            existing.DueTime = clean.DueTime;
+            existing.Recurrence = clean.Recurrence;
+            existing.Labels = clean.Labels;
+            if (existing.Recurrence is not null && existing.DueDate is null)
             {
-                foreach (var child in s.Tasks.Values.Where(t => t.ParentId == updated.Id))
-                {
-                    child.ProjectId = updated.ProjectId;
-                }
+                existing.DueDate = existing.Recurrence.FirstOnOrAfter(clock.Today);
             }
 
-            s.Tasks[updated.Id] = updated;
+            // Sub-tasks always live in their parent's project.
+            if (existing.ParentId is null)
+            {
+                var projectId = await OwnProjectOrNull(db, clean.ProjectId);
+                if (projectId != existing.ProjectId)
+                {
+                    existing.ProjectId = projectId;
+                    await MyTasks(db).Where(t => t.ParentId == existing.Id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(t => t.ProjectId, projectId));
+                }
+            }
         });
     }
 
-    public void Delete(Guid id) => store.Write(s =>
+    public Task RescheduleAsync(IReadOnlyCollection<Guid> ids, DateOnly date) => WriteAsync(async db =>
+        await MyTasks(db).Where(t => ids.Contains(t.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.DueDate, date)));
+
+    public Task DeleteAsync(Guid id) => WriteAsync(async db =>
     {
-        var toRemove = new Stack<Guid>();
-        toRemove.Push(id);
-        while (toRemove.TryPop(out var current))
+        // Collect the task and all of its descendants, then delete them in one statement.
+        var links = await MyTasks(db).Where(t => t.ParentId != null)
+            .Select(t => new { t.Id, Parent = t.ParentId!.Value })
+            .ToListAsync();
+        var children = links.ToLookup(l => l.Parent, l => l.Id);
+
+        var doomed = new List<Guid>();
+        var stack = new Stack<Guid>();
+        stack.Push(id);
+        while (stack.TryPop(out var current))
         {
-            s.Tasks.Remove(current);
-            foreach (var child in s.Tasks.Values.Where(t => t.ParentId == current).Select(t => t.Id).ToList())
+            doomed.Add(current);
+            foreach (var child in children[current])
             {
-                toRemove.Push(child);
+                stack.Push(child);
             }
         }
+
+        await MyTasks(db).Where(t => doomed.Contains(t.Id)).ExecuteDeleteAsync();
     });
 
-    public DateOnly? Complete(Guid id, DateTime now, DateOnly today) => store.Write(s =>
+    public async Task<DateOnly?> CompleteAsync(Guid id)
     {
-        var task = Find(s, id);
-        if (task.IsCompleted)
+        DateOnly? next = null;
+        await WriteAsync(async db =>
         {
-            return (DateOnly?)null;
-        }
-
-        s.Completions.Add(new TaskCompletion(task.Id, task.Title, task.ProjectId, now));
-
-        if (task.Recurrence is { } rule && task.ParentId is null)
-        {
-            var next = rule.NextAfter(rule.FromCompletion ? today : task.DueDate ?? today);
-            while (next <= today)
+            var task = await Find(db, id);
+            if (task.IsCompleted)
             {
-                next = rule.NextAfter(next); // catch up overdue repeats instead of piling them up
+                return;
             }
 
-            task.DueDate = next;
-
-            // A new round of a recurring task starts with fresh sub-tasks.
-            foreach (var child in s.Tasks.Values.Where(t => t.ParentId == task.Id))
+            var now = clock.UtcNow;
+            db.TaskCompletions.Add(new TaskCompletion
             {
-                child.IsCompleted = false;
-                child.CompletedAt = null;
+                UserId = task.UserId,
+                TaskId = task.Id,
+                Title = task.Title,
+                ProjectId = task.ProjectId,
+                CompletedAt = now,
+            });
+
+            next = TaskRules.NextDueDate(task, clock.Today);
+            if (next is not null)
+            {
+                // Recurring: move to the next date and start the next round with fresh sub-tasks.
+                task.DueDate = next;
+                await MyTasks(db).Where(t => t.ParentId == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsCompleted, false).SetProperty(t => t.CompletedAt, (DateTime?)null));
+                return;
             }
 
-            return next;
-        }
+            task.IsCompleted = true;
+            task.CompletedAt = now;
+            await MyTasks(db).Where(t => t.ParentId == id && !t.IsCompleted)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsCompleted, true).SetProperty(t => t.CompletedAt, now));
+        });
+        return next;
+    }
 
-        task.IsCompleted = true;
-        task.CompletedAt = now;
-        foreach (var child in s.Tasks.Values.Where(t => t.ParentId == task.Id && !t.IsCompleted))
-        {
-            child.IsCompleted = true;
-            child.CompletedAt = now;
-        }
-
-        return null;
-    });
-
-    public void Reopen(Guid id) => store.Write(s =>
+    public Task ReopenAsync(Guid id) => WriteAsync(async db =>
     {
-        var task = Find(s, id);
+        var task = await Find(db, id);
         task.IsCompleted = false;
         task.CompletedAt = null;
 
-        var last = s.Completions.FindLastIndex(c => c.TaskId == id);
-        if (last >= 0)
+        var userId = UserId;
+        var last = await db.TaskCompletions
+            .Where(c => c.UserId == userId && c.TaskId == id)
+            .OrderByDescending(c => c.CompletedAt)
+            .FirstOrDefaultAsync();
+        if (last is not null)
         {
-            s.Completions.RemoveAt(last);
+            db.TaskCompletions.Remove(last);
         }
     });
 
-    public IReadOnlyList<TaskCompletion> GetCompletions(DateTime since) => store.Read(s =>
+    public async Task<IReadOnlyList<TaskCompletion>> GetCompletionsAsync(DateTime sinceUtc)
     {
-        // Completions are appended in time order, so binary-search the start instead of scanning everything.
-        var list = s.Completions;
-        int lo = 0, hi = list.Count;
-        while (lo < hi)
-        {
-            var mid = (lo + hi) / 2;
-            if (list[mid].CompletedAt < since)
-            {
-                lo = mid + 1;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var userId = UserId;
+        var since = DateTime.SpecifyKind(sinceUtc, DateTimeKind.Utc);
+        return await db.TaskCompletions
+            .Where(c => c.UserId == userId && c.CompletedAt >= since)
+            .OrderBy(c => c.CompletedAt)
+            .AsNoTracking()
+            .ToListAsync();
+    }
 
-        return list.GetRange(lo, list.Count - lo);
-    });
-
-    public IReadOnlyList<string> GetLabels() => store.Read(s =>
-        s.Tasks.Values
-            .Where(t => !t.IsCompleted)
-            .SelectMany(t => t.Labels)
+    public async Task<IReadOnlyList<string>> GetLabelsAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var lists = await MyTasks(db).Where(t => !t.IsCompleted).Select(t => t.Labels).ToListAsync();
+        return lists.SelectMany(l => l)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
-            .ToList());
-
-    public IReadOnlyDictionary<Guid, int> CountOpenByProject(out int inbox)
-    {
-        var (counts, inboxCount) = store.Read(s =>
-        {
-            var result = new Dictionary<Guid, int>();
-            var none = 0;
-            foreach (var task in s.Tasks.Values)
-            {
-                if (task.IsCompleted || task.ParentId is not null)
-                {
-                    continue;
-                }
-
-                if (task.ProjectId is { } projectId)
-                {
-                    result[projectId] = result.GetValueOrDefault(projectId) + 1;
-                }
-                else
-                {
-                    none++;
-                }
-            }
-
-            return (result, none);
-        });
-
-        inbox = inboxCount;
-        return counts;
+            .ToList();
     }
 
-    public int CountDueBy(DateOnly date) => store.Read(s =>
-        s.Tasks.Values.Count(t => !t.IsCompleted && t.ParentId is null && t.DueDate <= date));
+    public async Task<TaskCounts> GetCountsAsync(DateOnly today)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var open = await MyTasks(db)
+            .Where(t => !t.IsCompleted && t.ParentId == null)
+            .Select(t => new { t.ProjectId, t.DueDate })
+            .ToListAsync();
 
-    public IReadOnlyList<Project> GetProjects() => store.Read(s =>
-        s.Projects.Values.Where(p => !p.IsArchived).OrderBy(p => p.Order).Select(p => p.Clone()).ToList());
+        var byProject = open.Where(t => t.ProjectId != null)
+            .GroupBy(t => t.ProjectId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+        return new TaskCounts(open.Count(t => t.ProjectId == null), open.Count(t => t.DueDate <= today), byProject);
+    }
 
-    public Project? GetProject(Guid id) => store.Read(s => s.Projects.TryGetValue(id, out var p) ? p.Clone() : null);
+    public async Task<IReadOnlyList<Project>> GetProjectsAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await MyProjects(db).Where(p => !p.IsArchived).OrderBy(p => p.Order).AsNoTracking().ToListAsync();
+    }
 
-    public Project? FindProject(string name) => store.Read(s =>
-        s.Projects.Values.FirstOrDefault(p => p.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase))?.Clone());
+    public async Task<Project?> GetProjectAsync(Guid id)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await MyProjects(db).AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+    }
 
-    public Project AddProject(string name, string? color = null)
+    public async Task<Project?> FindProjectAsync(string name)
+    {
+        var wanted = name.Trim().ToLower();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await MyProjects(db).AsNoTracking().FirstOrDefaultAsync(p => p.Name.ToLower() == wanted);
+    }
+
+    public async Task<Project> AddProjectAsync(string name, string? color = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return store.Write(s =>
+        Project project = null!;
+        await WriteAsync(async db =>
         {
-            var project = new Project
+            var count = await MyProjects(db).CountAsync();
+            project = new Project
             {
+                UserId = UserId,
                 Name = name.Trim(),
-                Color = color ?? ProjectPalette[s.Projects.Count % ProjectPalette.Length],
-                Order = s.Projects.Count == 0 ? 0 : s.Projects.Values.Max(p => p.Order) + 1,
+                Color = color ?? TaskRules.ProjectPalette[count % TaskRules.ProjectPalette.Length],
+                Order = (await MyProjects(db).MaxAsync(p => (int?)p.Order) ?? -1) + 1,
             };
-            s.Projects[project.Id] = project;
-            return project.Clone();
+            db.Projects.Add(project);
         });
+        return project;
     }
 
-    public void UpdateProject(Project project)
+    public Task UpdateProjectAsync(Project project)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(project.Name);
-        store.Write(s =>
+        return WriteAsync(async db =>
         {
-            if (!s.Projects.ContainsKey(project.Id))
-            {
-                throw new KeyNotFoundException($"Project {project.Id} not found.");
-            }
-
-            var copy = project.Clone();
-            copy.Name = copy.Name.Trim();
-            s.Projects[copy.Id] = copy;
+            var existing = await MyProjects(db).FirstOrDefaultAsync(p => p.Id == project.Id)
+                ?? throw new KeyNotFoundException($"Project {project.Id} not found.");
+            existing.Name = project.Name.Trim();
+            existing.Color = project.Color;
+            existing.IsArchived = project.IsArchived;
         });
     }
 
-    public void DeleteProject(Guid id) => store.Write(s =>
+    public Task DeleteProjectAsync(Guid id) => WriteAsync(async db =>
     {
-        s.Projects.Remove(id);
-        foreach (var task in s.Tasks.Values.Where(t => t.ProjectId == id))
-        {
-            task.ProjectId = null;
-        }
+        await MyTasks(db).Where(t => t.ProjectId == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.ProjectId, (Guid?)null));
+        await MyProjects(db).Where(p => p.Id == id).ExecuteDeleteAsync();
     });
 
-    private static TodoTask Find(DataStore s, Guid id) =>
-        s.Tasks.TryGetValue(id, out var task) ? task : throw new KeyNotFoundException($"Task {id} not found.");
-
-    private static TodoTask Sanitize(DataStore s, TodoTask task)
+    private IQueryable<TodoTask> MyTasks(AppDbContext db)
     {
-        task.Title = task.Title.Trim();
-        task.Description = string.IsNullOrWhiteSpace(task.Description) ? null : task.Description.Trim();
-        task.Labels = task.Labels
-            .Select(l => l.Trim().TrimStart('@'))
-            .Where(l => l.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (task.ProjectId is { } projectId && !s.Projects.ContainsKey(projectId))
-        {
-            task.ProjectId = null;
-        }
-
-        if (task.ParentId is { } parentId)
-        {
-            if (parentId == task.Id || !s.Tasks.TryGetValue(parentId, out var parent))
-            {
-                task.ParentId = null;
-            }
-            else
-            {
-                task.ProjectId = parent.ProjectId;
-            }
-        }
-
-        if (task.DueDate is null)
-        {
-            task.DueTime = null;
-        }
-
-        if (task.Recurrence is { } rule)
-        {
-            rule = rule.Normalize();
-            if (rule is { Frequency: Frequency.Monthly, DayOfMonth: 0 } && task.DueDate is { } due)
-            {
-                rule = rule with { DayOfMonth = due.Day };
-            }
-
-            task.Recurrence = rule;
-        }
-
-        return task;
+        var userId = UserId;
+        return db.Tasks.Where(t => t.UserId == userId);
     }
 
-    /// <summary>Due date, then time, then priority, then manual order. Undated tasks go last.</summary>
-    private sealed class TaskOrder : IComparer<TodoTask>
+    private IQueryable<Project> MyProjects(AppDbContext db)
     {
-        public static readonly TaskOrder Instance = new();
+        var userId = UserId;
+        return db.Projects.Where(p => p.UserId == userId);
+    }
 
-        public int Compare(TodoTask? x, TodoTask? y)
+    private async Task<TodoTask> Find(AppDbContext db, Guid id) =>
+        await MyTasks(db).FirstOrDefaultAsync(t => t.Id == id) ?? throw new KeyNotFoundException($"Task {id} not found.");
+
+    /// <summary>Guards against attaching a task to someone else's project.</summary>
+    private async Task<Guid?> OwnProjectOrNull(AppDbContext db, Guid? projectId) =>
+        projectId is { } id && await MyProjects(db).AnyAsync(p => p.Id == id) ? id : null;
+
+    private async Task WriteAsync(Func<AppDbContext, Task> write)
+    {
+        await _writeLock.WaitAsync();
+        try
         {
-            if (ReferenceEquals(x, y))
-            {
-                return 0;
-            }
-
-            if (x is null)
-            {
-                return 1;
-            }
-
-            if (y is null)
-            {
-                return -1;
-            }
-
-            var c = (x.DueDate ?? DateOnly.MaxValue).CompareTo(y.DueDate ?? DateOnly.MaxValue);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = (x.DueTime ?? TimeOnly.MaxValue).CompareTo(y.DueTime ?? TimeOnly.MaxValue);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = x.Priority.CompareTo(y.Priority);
-            if (c != 0)
-            {
-                return c;
-            }
-
-            c = x.Order.CompareTo(y.Order);
-            return c != 0 ? c : x.CreatedAt.CompareTo(y.CreatedAt);
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await write(db);
+            await db.SaveChangesAsync();
         }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        changes.Publish(UserId);
     }
 }

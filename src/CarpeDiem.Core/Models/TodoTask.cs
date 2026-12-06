@@ -6,6 +6,9 @@ public sealed class TodoTask
 {
     public Guid Id { get; set; } = Guid.NewGuid();
 
+    /// <summary>Owner of the task.</summary>
+    public string UserId { get; set; } = string.Empty;
+
     public string Title { get; set; } = string.Empty;
 
     public string? Description { get; set; }
@@ -29,6 +32,7 @@ public sealed class TodoTask
 
     public bool IsCompleted { get; set; }
 
+    /// <summary>When the task was closed (UTC).</summary>
     public DateTime? CompletedAt { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -46,4 +50,18 @@ public sealed class TodoTask
 }
 
 /// <summary>A record of a task being checked off, kept so recurring tasks still show up in history and stats.</summary>
-public sealed record TaskCompletion(Guid TaskId, string Title, Guid? ProjectId, DateTime CompletedAt);
+public sealed class TaskCompletion
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public string UserId { get; set; } = string.Empty;
+
+    public Guid TaskId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+
+    public Guid? ProjectId { get; set; }
+
+    /// <summary>When it was completed (UTC).</summary>
+    public DateTime CompletedAt { get; set; }
+}

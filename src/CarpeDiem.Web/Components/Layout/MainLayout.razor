@@ -1,42 +1,115 @@
 @inherits LayoutComponentBase
-@implements IDisposable
 @inject NavigationManager Nav
+@inject ITaskService Tasks
+@inject IHabitService Habits
+@inject IChangeNotifier Notifier
+@inject IClock Clock
+@inject ICurrentUser User
+@implements IDisposable
 
-<div class="shell @(_navOpen ? "nav-open" : null)">
-    <NavMenu />
-    <div class="scrim" @onclick="CloseNav"></div>
+<div class="app">
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="">
+                <span class="brand-mark" aria-hidden="true"></span>
+                <span class="brand-name">Carpe Diem</span>
+            </a>
 
-    <main class="main">
-        <header class="topbar">
-            <button class="icon-btn nav-toggle" @onclick="ToggleNav" aria-label="Open menu"><Icon Name="menu" /></button>
-            <span class="topbar-brand">Carpe Diem</span>
-        </header>
-        <div class="page">
-            @Body
+            <nav class="tabs" aria-label="Main">
+                @foreach (var tab in TabItems)
+                {
+                    <a class="tab @(IsActive(tab) ? "active" : null)" href="@tab.Href" aria-current="@(IsActive(tab) ? "page" : null)">
+                        @tab.Label
+                        @if (tab.Badge > 0)
+                        {
+                            <span class="badge">@tab.Badge</span>
+                        }
+                    </a>
+                }
+            </nav>
+
+            <AccountMenu />
         </div>
+    </header>
+
+    <main class="page">
+        @Body
     </main>
+
+    <nav class="bottom-tabs" aria-label="Main">
+        @foreach (var tab in TabItems)
+        {
+            <a class="bottom-tab @(IsActive(tab) ? "active" : null)" href="@tab.Href" aria-current="@(IsActive(tab) ? "page" : null)">
+                <span class="bottom-icon">
+                    <Icon Name="@tab.Icon" Size="22" />
+                    @if (tab.Badge > 0)
+                    {
+                        <span class="dot-badge" aria-label="@tab.Badge waiting"></span>
+                    }
+                </span>
+                <span>@tab.Label</span>
+            </a>
+        }
+    </nav>
 
     <TaskEditor />
     <HabitEditor />
 </div>
 
 @code {
-    private bool _navOpen;
+    private sealed record Tab(string Label, string Href, string Icon, string[] Prefixes, int Badge = 0);
 
-    protected override void OnInitialized() => Nav.LocationChanged += OnLocationChanged;
+    private int _todayBadge;
+    private int _habitsBadge;
 
-    private void ToggleNav() => _navOpen = !_navOpen;
+    private IEnumerable<Tab> TabItems =>
+    [
+        new("Today", "", "sun", [""], _todayBadge),
+        new("Habits", "habits", "flame", ["habits"], 0),
+        new("Tasks", "inbox", "check-circle", ["inbox", "upcoming", "completed", "projects", "labels", "search"]),
+        new("Stats", "stats", "chart", ["stats"]),
+    ];
 
-    private void CloseNav() => _navOpen = false;
-
-    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    private bool IsActive(Tab tab)
     {
-        if (_navOpen)
-        {
-            _navOpen = false;
-            InvokeAsync(StateHasChanged);
-        }
+        var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
+        return tab.Prefixes.Any(prefix => prefix.Length == 0
+            ? path.Length == 0
+            : path == prefix || path.StartsWith(prefix + "/", StringComparison.Ordinal));
     }
 
-    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+    protected override async Task OnInitializedAsync()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        Notifier.Changed += OnDataChanged;
+        await LoadBadgesAsync();
+    }
+
+    private async Task LoadBadgesAsync()
+    {
+        if (User is not CurrentUser { IsSignedIn: true })
+        {
+            return;
+        }
+
+        var today = Clock.Today;
+        var counts = await Tasks.GetCountsAsync(today);
+        var habits = await Habits.GetOverviewAsync(today);
+        _habitsBadge = habits.Count(h => h.Status.IsDueToday && !h.Status.IsComplete);
+        _todayBadge = counts.DueByToday + _habitsBadge;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    private void OnDataChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadBadgesAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        Notifier.Changed -= OnDataChanged;
+    }
 }

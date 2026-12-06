@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+**/data/
+.git/
+.github/
+docs/
+tests/
+*.md

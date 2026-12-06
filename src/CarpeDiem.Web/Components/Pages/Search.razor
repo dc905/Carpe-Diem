@@ -4,21 +4,26 @@
 
 <PageTitle>Search · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
-        <h1>Search</h1>
-        <p class="subtitle">@(string.IsNullOrWhiteSpace(Q) ? "Type in the search box." : $"Results for “{Q}”")</p>
+        <p class="eyebrow">Search</p>
+        <h1>@(string.IsNullOrWhiteSpace(Q) ? "Find a task" : $"“{Q}”")</h1>
     </div>
 </header>
 
-@if (!string.IsNullOrWhiteSpace(Q))
+<TasksNav />
+
+@if (!string.IsNullOrWhiteSpace(Q) && Loaded)
 {
-    <TaskList Items="_open" Today="Today" Empty="No open tasks match." />
+    <section class="card">
+        <div class="card-head"><h2>Open</h2></div>
+        <TaskList Items="_open" Today="Today" Empty="No open tasks match." />
+    </section>
 
     @if (_done.Count > 0)
     {
-        <section class="section">
-            <div class="section-header"><h2>Completed</h2></div>
+        <section class="card">
+            <div class="card-head"><h2>Completed</h2></div>
             <TaskList Items="_done" Today="Today" />
         </section>
     }
@@ -30,7 +35,7 @@
     private IReadOnlyList<TodoTask> _open = [];
     private IReadOnlyList<TodoTask> _done = [];
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
         if (string.IsNullOrWhiteSpace(Q))
         {
@@ -38,7 +43,7 @@
             return;
         }
 
-        _open = Tasks.Query(new TaskQuery { Search = Q, IncludeSubtasks = true });
-        _done = Tasks.Query(new TaskQuery { Search = Q, OnlyCompleted = true, IncludeSubtasks = true }).Take(50).ToList();
+        _open = await Tasks.QueryAsync(new TaskQuery { Search = Q, IncludeSubtasks = true });
+        _done = (await Tasks.QueryAsync(new TaskQuery { Search = Q, OnlyCompleted = true, IncludeSubtasks = true })).Take(50).ToList();
     }
 }

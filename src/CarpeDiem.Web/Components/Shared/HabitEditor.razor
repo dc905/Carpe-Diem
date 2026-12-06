@@ -98,7 +98,7 @@
             }
             <span class="spacer"></span>
             <button class="btn" @onclick="State.Close">Cancel</button>
-            <button class="btn primary" @onclick="Save">@(_isNew ? "Create" : "Save")</button>
+            <button class="btn primary" @onclick="Save" disabled="@_busy">@(_isNew ? "Create" : "Save")</button>
         </Footer>
     </Modal>
 }
@@ -113,6 +113,7 @@
     private HashSet<DayOfWeek> _days = [];
     private int _interval = 1;
     private bool _confirmDelete;
+    private bool _busy;
     private string? _error;
 
     private string Kind
@@ -168,7 +169,7 @@
 
     protected override void OnInitialized() => State.Changed += OnStateChanged;
 
-    private void OnStateChanged() => _ = InvokeAsync(() =>
+    private void OnStateChanged() => _ = InvokeAsync(async () =>
     {
         _confirmDelete = false;
         _error = null;
@@ -176,11 +177,11 @@
         _draft = !State.IsOpen
             ? null
             : State.HabitId is { } id
-                ? Habits.Get(id)
+                ? await Habits.GetAsync(id)
                 : new Habit
                 {
                     StartDate = Clock.Today,
-                    Color = HabitPalette.Next(Habits.GetHabits(includeArchived: true).Count),
+                    Color = HabitPalette.Next((await Habits.GetHabitsAsync(includeArchived: true)).Count),
                 };
 
         if (_draft is not null)
@@ -222,9 +223,9 @@
         return new HabitSchedule(rule, _draft?.StartDate ?? Clock.Today, _draft?.TimesPerPeriod ?? 1);
     }
 
-    private void Save()
+    private async Task Save()
     {
-        if (_draft is null)
+        if (_draft is null || _busy)
         {
             return;
         }
@@ -245,31 +246,39 @@
         _draft.Recurrence = schedule.Recurrence;
         _draft.TimesPerPeriod = schedule.TimesPerPeriod;
 
-        if (_isNew)
+        _busy = true;
+        try
         {
-            var created = Habits.Create(_draft);
-            State.Close();
-            Nav.NavigateTo($"habits/{created.Id}");
+            if (_isNew)
+            {
+                var created = await Habits.CreateAsync(_draft);
+                State.Close();
+                Nav.NavigateTo($"habits/{created.Id}");
+            }
+            else
+            {
+                await Habits.UpdateAsync(_draft);
+                State.Close();
+            }
         }
-        else
+        finally
         {
-            Habits.Update(_draft);
-            State.Close();
+            _busy = false;
         }
     }
 
-    private void ToggleArchive()
+    private async Task ToggleArchive()
     {
         if (_draft is null)
         {
             return;
         }
 
-        Habits.SetArchived(_draft.Id, !_draft.IsArchived);
+        await Habits.SetArchivedAsync(_draft.Id, !_draft.IsArchived);
         State.Close();
     }
 
-    private void Delete()
+    private async Task Delete()
     {
         if (_draft is null)
         {
@@ -282,7 +291,7 @@
             return;
         }
 
-        Habits.Delete(_draft.Id);
+        await Habits.DeleteAsync(_draft.Id);
         State.Close();
         Nav.NavigateTo("habits");
     }

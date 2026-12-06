@@ -1,0 +1,72 @@
+# Keeps the PostgreSQL migrations in sync with the EF Core model.
+# When the data model changes on a branch, this generates the migration and commits it back,
+# so nobody needs the dotnet-ef tool installed locally. It can also be run by hand from the Actions tab.
+name: Database migrations
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - src/CarpeDiem.Data/**
+      - src/CarpeDiem.Core/Models/**
+      - .github/workflows/migrations.yml
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Migration name (optional)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: migrations-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install dotnet-ef
+        run: dotnet tool install --global dotnet-ef --version 8.0.*
+
+      - name: Build the data project
+        run: dotnet build src/CarpeDiem.Data --configuration Release
+
+      - name: Generate a migration if the model changed
+        id: generate
+        run: |
+          if [ -d src/CarpeDiem.Data/Migrations ] && \
+             dotnet ef migrations has-pending-model-changes --project src/CarpeDiem.Data --configuration Release --no-build; then
+            echo "Migrations are up to date."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "${{ inputs.name }}" ]; then
+            name="${{ inputs.name }}"
+          elif [ -d src/CarpeDiem.Data/Migrations ]; then
+            name="ModelUpdate$(date -u +%Y%m%d%H%M%S)"
+          else
+            name="InitialCreate"
+          fi
+
+          dotnet ef migrations add "$name" --project src/CarpeDiem.Data --configuration Release --output-dir Migrations
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the migration
+        if: steps.generate.outputs.changed == 'true'
+        run: |
+          # Credit the person whose change needed the migration.
+          git config user.name "$(git log -1 --format=%an)"
+          git config user.email "$(git log -1 --format=%ae)"
+          git add src/CarpeDiem.Data/Migrations
+          git commit -m "Add database migration ${{ steps.generate.outputs.name }}"
+          git push

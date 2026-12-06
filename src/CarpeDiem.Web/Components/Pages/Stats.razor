@@ -5,10 +5,10 @@
 
 <PageTitle>Stats · Carpe Diem</PageTitle>
 
-<header class="page-header">
+<header class="page-head">
     <div>
+        <p class="eyebrow">The last 30 days</p>
         <h1>Stats</h1>
-        <p class="subtitle">How the last 30 days went.</p>
     </div>
 </header>
 
@@ -31,8 +31,8 @@
     </div>
 </div>
 
-<section class="section">
-    <div class="section-header">
+<section class="card">
+    <div class="card-head">
         <h2>Tasks completed</h2>
         <span class="muted">Best day: @_best</span>
     </div>
@@ -47,8 +47,8 @@
     </div>
 </section>
 
-<section class="section">
-    <div class="section-header">
+<section class="card">
+    <div class="card-head">
         <h2>Habits</h2>
         <span class="muted">Completion rate since each habit started</span>
     </div>
@@ -78,11 +78,11 @@
     private int _perfectDays;
     private string _best = "-";
 
-    protected override void Load()
+    protected override async Task LoadAsync()
     {
         var start = Today.AddDays(-29);
-        var counts = Tasks.GetCompletions(start.ToDateTime(TimeOnly.MinValue))
-            .GroupBy(c => DateOnly.FromDateTime(c.CompletedAt))
+        var counts = (await Tasks.GetCompletionsAsync(Clock.StartOfDayUtc(start)))
+            .GroupBy(c => DateOnly.FromDateTime(Clock.ToLocal(c.CompletedAt)))
             .ToDictionary(g => g.Key, g => g.Count());
 
         _perDay = Enumerable.Range(0, 30).Select(i => start.AddDays(i)).Select(d => (d, counts.GetValueOrDefault(d))).ToList();
@@ -91,14 +91,20 @@
         _thisWeek = _perDay.Where(x => x.Day >= Today.StartOfWeek()).Sum(x => x.Count);
         _best = _max == 0 ? "-" : $"{Format.Short(_perDay.Last(x => x.Count == _max).Day)} ({_max})";
 
-        var habits = Habits.GetHabits();
-        _habits = habits.Select(h => (h, Habits.GetSummary(h.Id, Today))).OrderByDescending(x => x.Item2.CompletionRate).ToList();
+        var habits = await Habits.GetHabitsAsync();
+        var summaries = new List<(Habit, StreakSummary)>();
+        foreach (var habit in habits)
+        {
+            summaries.Add((habit, await Habits.GetSummaryAsync(habit.Id, Today)));
+        }
+
+        _habits = summaries.OrderByDescending(x => x.Item2.CompletionRate).ToList();
         _longestActive = _habits.Count == 0 ? 0 : _habits.Max(x => x.Summary.Current);
-        _perfectDays = CountPerfectDays(habits, start);
+        _perfectDays = await CountPerfectDaysAsync(habits, start);
     }
 
     /// <summary>Days where every daily-scheduled habit due that day got its check-ins.</summary>
-    private int CountPerfectDays(IReadOnlyList<Habit> habits, DateOnly start)
+    private async Task<int> CountPerfectDaysAsync(IReadOnlyList<Habit> habits, DateOnly start)
     {
         var daily = habits.Where(h => h.Recurrence.Frequency == Frequency.Daily && h.Recurrence.Interval == 1 || h.Recurrence.HasSpecificDays).ToList();
         if (daily.Count == 0)
@@ -106,7 +112,11 @@
             return 0;
         }
 
-        var entries = daily.ToDictionary(h => h.Id, h => Habits.GetEntries(h.Id, start, Today));
+        var entries = new Dictionary<Guid, IReadOnlyDictionary<DateOnly, int>>();
+        foreach (var habit in daily)
+        {
+            entries[habit.Id] = await Habits.GetEntriesAsync(habit.Id, start, Today);
+        }
         var perfect = 0;
         for (var day = start; day < Today; day = day.AddDays(1))
         {

@@ -1,199 +1,238 @@
 using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Models;
+using CarpeDiem.Core.Rules;
 using CarpeDiem.Core.Scheduling;
+using Microsoft.EntityFrameworkCore;
 
 namespace CarpeDiem.Data;
 
-public sealed class HabitService : IHabitService
+/// <summary>Habits for the signed-in user, stored with EF Core. Every query is filtered by user.</summary>
+public sealed class HabitService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    ICurrentUser user,
+    IClock clock,
+    ChangeHub changes) : IHabitService
 {
-    private readonly DataStore _store;
-    private readonly IClock _clock;
+    // Quick double-taps run concurrently in Blazor; serialize this session's writes.
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public HabitService(DataStore store, IClock clock)
+    private string UserId => user.UserId;
+
+    public async Task<IReadOnlyList<Habit>> GetHabitsAsync(bool includeArchived = false)
     {
-        _store = store;
-        _clock = clock;
-
-        // Self-heal cached streaks on startup (cheap: one pass over each habit's check-ins).
-        _store.Read(s =>
-        {
-            foreach (var habit in s.Habits.Values)
-            {
-                Recalculate(s, habit);
-            }
-
-            return 0;
-        });
-    }
-
-    public IReadOnlyList<Habit> GetHabits(bool includeArchived = false) => _store.Read(s =>
-        s.Habits.Values
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await Mine(db)
             .Where(h => includeArchived || !h.IsArchived)
-            .OrderBy(h => h.IsArchived)
-            .ThenBy(h => h.Order)
-            .ThenBy(h => h.CreatedAt)
-            .Select(h => h.Clone())
-            .ToList());
+            .OrderBy(h => h.IsArchived).ThenBy(h => h.Order).ThenBy(h => h.CreatedAt)
+            .AsNoTracking()
+            .ToListAsync();
+    }
 
-    public Habit? Get(Guid id) => _store.Read(s => s.Habits.TryGetValue(id, out var h) ? h.Clone() : null);
+    public async Task<Habit?> GetAsync(Guid id)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await Mine(db).AsNoTracking().FirstOrDefaultAsync(h => h.Id == id);
+    }
 
-    public Habit Create(Habit habit)
+    public async Task<IReadOnlyList<HabitOverview>> GetOverviewAsync(DateOnly today, bool includeArchived = false)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var habits = await Mine(db)
+            .Where(h => includeArchived || !h.IsArchived)
+            .OrderBy(h => h.IsArchived).ThenBy(h => h.Order).ThenBy(h => h.CreatedAt)
+            .AsNoTracking()
+            .ToListAsync();
+
+        if (habits.Count == 0)
+        {
+            return [];
+        }
+
+        // One query for every habit's current period and the last 7 days, instead of one per habit.
+        var from = habits.Min(h => HabitRules.WindowStart(h, today));
+        var userId = UserId;
+        var entries = await db.HabitEntries
+            .Where(e => e.UserId == userId && e.Date >= from && e.Date <= today)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var byHabit = entries
+            .GroupBy(e => e.HabitId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyDictionary<DateOnly, int>)g.ToDictionary(e => e.Date, e => e.Count));
+        var weekStart = today.AddDays(-6);
+        IReadOnlyDictionary<DateOnly, int> none = new Dictionary<DateOnly, int>();
+
+        return habits.Select(habit =>
+        {
+            var mine = byHabit.GetValueOrDefault(habit.Id) ?? none;
+            var recent = mine.Where(e => e.Key >= weekStart).ToDictionary(e => e.Key, e => e.Value);
+            return new HabitOverview(habit, HabitRules.Status(habit, mine, today), recent);
+        }).ToList();
+    }
+
+    public async Task<Habit> CreateAsync(Habit habit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(habit.Name);
-        return _store.Write(s =>
+        await using var db = await dbFactory.CreateDbContextAsync();
+
+        var stored = HabitRules.Sanitize(habit.Clone());
+        stored.Id = Guid.NewGuid();
+        stored.UserId = UserId;
+        stored.CreatedAt = DateTime.UtcNow;
+        stored.Order = (await Mine(db).MaxAsync(h => (int?)h.Order) ?? -1) + 1;
+        if (stored.StartDate == default)
         {
-            var stored = Sanitize(habit.Clone());
-            if (s.Habits.ContainsKey(stored.Id))
-            {
-                stored.Id = Guid.NewGuid();
-            }
+            stored.StartDate = clock.Today;
+        }
 
-            stored.Order = s.Habits.Count == 0 ? 0 : s.Habits.Values.Max(h => h.Order) + 1;
-            stored.CreatedAt = DateTime.UtcNow;
-            if (stored.StartDate == default)
-            {
-                stored.StartDate = _clock.Today;
-            }
+        stored.ApplyStats(StreakCalculator.Compute(stored.Schedule, [], clock.Today));
+        db.Habits.Add(stored);
+        await db.SaveChangesAsync();
+        changes.Publish(stored.UserId);
+        return stored;
+    }
 
-            stored.Stats = new HabitStats();
-            s.Habits[stored.Id] = stored;
-            return stored.Clone();
+    public async Task UpdateAsync(Habit habit)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(habit.Name);
+        await WriteAsync(async db =>
+        {
+            var existing = await Find(db, habit.Id);
+            var clean = HabitRules.Sanitize(habit.Clone());
+            existing.Name = clean.Name;
+            existing.Description = clean.Description;
+            existing.Icon = clean.Icon;
+            existing.Color = clean.Color;
+            existing.Recurrence = clean.Recurrence;
+            existing.TimesPerPeriod = clean.TimesPerPeriod;
+            existing.StartDate = clean.StartDate == default ? existing.StartDate : clean.StartDate;
+            existing.IsArchived = clean.IsArchived;
+
+            // The schedule may have changed, so recount from history.
+            var entries = await db.HabitEntries.Where(e => e.HabitId == existing.Id).AsNoTracking().ToListAsync();
+            existing.ApplyStats(StreakCalculator.Compute(existing.Schedule, AsPairs(entries), clock.Today));
         });
     }
 
-    public void Update(Habit habit)
+    public Task DeleteAsync(Guid id) => WriteAsync(async db =>
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(habit.Name);
-        _store.Write(s =>
-        {
-            var existing = Find(s, habit.Id);
-            var updated = Sanitize(habit.Clone());
-            updated.CreatedAt = existing.CreatedAt;
-            updated.Order = existing.Order;
-            s.Habits[updated.Id] = updated;
-            Recalculate(s, updated); // the schedule may have changed
-        });
+        var userId = UserId;
+        await db.HabitEntries.Where(e => e.HabitId == id && e.UserId == userId).ExecuteDeleteAsync();
+        await Mine(db).Where(h => h.Id == id).ExecuteDeleteAsync();
+    });
+
+    public Task SetArchivedAsync(Guid id, bool archived) => WriteAsync(async db =>
+        await Mine(db).Where(h => h.Id == id).ExecuteUpdateAsync(s => s.SetProperty(h => h.IsArchived, archived)));
+
+    public async Task<IReadOnlyDictionary<DateOnly, int>> GetEntriesAsync(Guid habitId, DateOnly from, DateOnly to)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var userId = UserId;
+        return await db.HabitEntries
+            .Where(e => e.HabitId == habitId && e.UserId == userId && e.Date >= from && e.Date <= to)
+            .AsNoTracking()
+            .ToDictionaryAsync(e => e.Date, e => e.Count);
     }
 
-    public void Delete(Guid id) => _store.Write(s =>
-    {
-        s.Habits.Remove(id);
-        s.Entries.Remove(id);
-    });
+    public Task AddCheckInsAsync(Guid habitId, DateOnly date, int delta) => SetCountAsync(habitId, date, current => current + delta);
 
-    public void SetArchived(Guid id, bool archived) => _store.Write(s => Find(s, id).IsArchived = archived);
+    public Task SetCheckInsAsync(Guid habitId, DateOnly date, int count) => SetCountAsync(habitId, date, _ => count);
 
-    public void Reorder(IReadOnlyList<Guid> orderedIds) => _store.Write(s =>
+    public Task SetCheckInsAsync(Guid habitId, IReadOnlyDictionary<DateOnly, int> counts) => WriteAsync(async db =>
     {
-        for (var i = 0; i < orderedIds.Count; i++)
+        var habit = await Find(db, habitId);
+        var entries = await db.HabitEntries.Where(e => e.HabitId == habitId).ToListAsync();
+        var byDate = entries.ToDictionary(e => e.Date);
+
+        foreach (var (date, value) in counts)
         {
-            if (s.Habits.TryGetValue(orderedIds[i], out var habit))
+            var count = Math.Clamp(value, 0, HabitRules.MaxCheckInsPerDay);
+            if (byDate.TryGetValue(date, out var entry))
             {
-                habit.Order = i;
-            }
-        }
-    });
-
-    public int GetCount(Guid habitId, DateOnly date) => _store.Read(s =>
-        s.Entries.TryGetValue(habitId, out var days) ? days.GetValueOrDefault(date) : 0);
-
-    public IReadOnlyDictionary<DateOnly, int> GetEntries(Guid habitId, DateOnly from, DateOnly to) => _store.Read(s =>
-    {
-        var result = new Dictionary<DateOnly, int>();
-        if (!s.Entries.TryGetValue(habitId, out var days))
-        {
-            return result;
-        }
-
-        // For short ranges probe each day (O(range · log n)); otherwise scan the sorted entries once.
-        if (to.DayNumber - from.DayNumber < days.Count)
-        {
-            for (var d = from; d <= to; d = d.AddDays(1))
-            {
-                if (days.TryGetValue(d, out var count))
+                if (count == 0)
                 {
-                    result[d] = count;
+                    db.HabitEntries.Remove(entry);
+                    entries.Remove(entry);
+                }
+                else
+                {
+                    entry.Count = count;
                 }
             }
-        }
-        else
-        {
-            foreach (var (date, count) in days)
+            else if (count > 0)
             {
-                if (date > to)
-                {
-                    break;
-                }
-
-                if (date >= from)
-                {
-                    result[date] = count;
-                }
+                entry = new HabitEntry { HabitId = habitId, UserId = habit.UserId, Date = date, Count = count };
+                db.HabitEntries.Add(entry);
+                entries.Add(entry);
             }
         }
 
-        return result;
+        habit.ApplyStats(StreakCalculator.Compute(habit.Schedule, AsPairs(entries), clock.Today));
     });
 
-    public void AddCheckIns(Guid habitId, DateOnly date, int delta) =>
-        _store.Write(s => SetCountCore(s, habitId, date, current => current + delta));
-
-    public void SetCheckIns(Guid habitId, DateOnly date, int count) =>
-        _store.Write(s => SetCountCore(s, habitId, date, _ => count));
-
-    public StreakSummary GetSummary(Guid habitId, DateOnly today) => _store.Read(s =>
+    public async Task<StreakSummary> GetSummaryAsync(Guid habitId, DateOnly today)
     {
-        var habit = Find(s, habitId);
-        var entries = s.Entries.TryGetValue(habitId, out var days) ? days : [];
-        return StreakCalculator.Compute(habit.Schedule, entries, today);
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var habit = await Mine(db).AsNoTracking().FirstOrDefaultAsync(h => h.Id == habitId)
+            ?? throw new KeyNotFoundException($"Habit {habitId} not found.");
+        var entries = await db.HabitEntries.Where(e => e.HabitId == habitId).AsNoTracking().ToListAsync();
+        return StreakCalculator.Compute(habit.Schedule, AsPairs(entries), today);
+    }
+
+    private Task SetCountAsync(Guid habitId, DateOnly date, Func<int, int> change) => WriteAsync(async db =>
+    {
+        var habit = await Find(db, habitId);
+
+        // Load this habit's history once: it's needed for the new streak anyway.
+        var entries = await db.HabitEntries.Where(e => e.HabitId == habitId).ToListAsync();
+        var entry = entries.FirstOrDefault(e => e.Date == date);
+        var next = Math.Clamp(change(entry?.Count ?? 0), 0, HabitRules.MaxCheckInsPerDay);
+
+        if (entry is null && next > 0)
+        {
+            entry = new HabitEntry { HabitId = habitId, UserId = habit.UserId, Date = date, Count = next };
+            db.HabitEntries.Add(entry);
+            entries.Add(entry);
+        }
+        else if (entry is not null && next == 0)
+        {
+            db.HabitEntries.Remove(entry);
+            entries.Remove(entry);
+        }
+        else if (entry is not null)
+        {
+            entry.Count = next;
+        }
+
+        habit.ApplyStats(StreakCalculator.Compute(habit.Schedule, AsPairs(entries), clock.Today));
     });
 
-    public HabitStatus GetStatus(Habit habit, DateOnly today)
+    private IQueryable<Habit> Mine(AppDbContext db)
     {
-        var schedule = habit.Schedule;
-        var period = schedule.PeriodContaining(today);
-        var done = GetEntries(habit.Id, period.Start, period.End).Values.Sum();
-        var streak = StreakCalculator.EffectiveStreak(schedule, habit.Stats.CurrentStreak, habit.Stats.LastCompletedPeriod, today);
-        return new HabitStatus(streak, done, schedule.TimesPerPeriod, schedule.IsScheduled(today), period);
+        var userId = UserId;
+        return db.Habits.Where(h => h.UserId == userId);
     }
 
-    private void SetCountCore(DataStore s, Guid habitId, DateOnly date, Func<int, int> change)
+    private async Task<Habit> Find(AppDbContext db, Guid id) =>
+        await Mine(db).FirstOrDefaultAsync(h => h.Id == id) ?? throw new KeyNotFoundException($"Habit {id} not found.");
+
+    private static IEnumerable<KeyValuePair<DateOnly, int>> AsPairs(IEnumerable<HabitEntry> entries) =>
+        entries.Select(e => new KeyValuePair<DateOnly, int>(e.Date, e.Count));
+
+    private async Task WriteAsync(Func<AppDbContext, Task> write)
     {
-        var habit = Find(s, habitId);
-        if (!s.Entries.TryGetValue(habitId, out var days))
+        await _writeLock.WaitAsync();
+        try
         {
-            s.Entries[habitId] = days = [];
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await write(db);
+            await db.SaveChangesAsync();
+        }
+        finally
+        {
+            _writeLock.Release();
         }
 
-        var next = Math.Clamp(change(days.GetValueOrDefault(date)), 0, 999);
-        if (next == 0)
-        {
-            days.Remove(date);
-        }
-        else
-        {
-            days[date] = next;
-        }
-
-        Recalculate(s, habit);
-    }
-
-    private void Recalculate(DataStore s, Habit habit)
-    {
-        var entries = s.Entries.TryGetValue(habit.Id, out var days) ? days : [];
-        habit.Stats = HabitStats.From(StreakCalculator.Compute(habit.Schedule, entries, _clock.Today));
-    }
-
-    private static Habit Find(DataStore s, Guid id) =>
-        s.Habits.TryGetValue(id, out var habit) ? habit : throw new KeyNotFoundException($"Habit {id} not found.");
-
-    private static Habit Sanitize(Habit habit)
-    {
-        habit.Name = habit.Name.Trim();
-        habit.Description = string.IsNullOrWhiteSpace(habit.Description) ? null : habit.Description.Trim();
-        habit.Icon = string.IsNullOrWhiteSpace(habit.Icon) ? "✨" : habit.Icon.Trim();
-        habit.Recurrence = habit.Recurrence.Normalize() with { FromCompletion = false };
-        habit.TimesPerPeriod = habit.Recurrence.HasSpecificDays ? 1 : Math.Clamp(habit.TimesPerPeriod, 1, 999);
-        return habit;
+        changes.Publish(UserId);
     }
 }

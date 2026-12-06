@@ -3,39 +3,38 @@ using CarpeDiem.Core.Scheduling;
 
 namespace CarpeDiem.Core.Abstractions;
 
+/// <summary>The signed-in user's habits. Implementations only ever see that user's data.</summary>
 public interface IHabitService
 {
-    IReadOnlyList<Habit> GetHabits(bool includeArchived = false);
+    Task<IReadOnlyList<Habit>> GetHabitsAsync(bool includeArchived = false);
 
-    Habit? Get(Guid id);
+    Task<Habit?> GetAsync(Guid id);
 
-    Habit Create(Habit habit);
+    /// <summary>Every habit with its status and the last 7 days of check-ins, loaded in one round trip.</summary>
+    Task<IReadOnlyList<HabitOverview>> GetOverviewAsync(DateOnly today, bool includeArchived = false);
 
-    void Update(Habit habit);
+    Task<Habit> CreateAsync(Habit habit);
 
-    void Delete(Guid id);
+    Task UpdateAsync(Habit habit);
 
-    void SetArchived(Guid id, bool archived);
+    Task DeleteAsync(Guid id);
 
-    void Reorder(IReadOnlyList<Guid> orderedIds);
-
-    /// <summary>Check-ins logged on <paramref name="date"/>.</summary>
-    int GetCount(Guid habitId, DateOnly date);
+    Task SetArchivedAsync(Guid id, bool archived);
 
     /// <summary>Check-ins between two dates (inclusive), keyed by date. Days without check-ins are omitted.</summary>
-    IReadOnlyDictionary<DateOnly, int> GetEntries(Guid habitId, DateOnly from, DateOnly to);
+    Task<IReadOnlyDictionary<DateOnly, int>> GetEntriesAsync(Guid habitId, DateOnly from, DateOnly to);
 
     /// <summary>Adds <paramref name="delta"/> check-ins on a date (never going below zero) and refreshes the cached streak.</summary>
-    void AddCheckIns(Guid habitId, DateOnly date, int delta);
+    Task AddCheckInsAsync(Guid habitId, DateOnly date, int delta);
 
     /// <summary>Sets the exact number of check-ins on a date and refreshes the cached streak.</summary>
-    void SetCheckIns(Guid habitId, DateOnly date, int count);
+    Task SetCheckInsAsync(Guid habitId, DateOnly date, int count);
+
+    /// <summary>Sets many days' check-ins at once (e.g. importing history) with a single streak recount.</summary>
+    Task SetCheckInsAsync(Guid habitId, IReadOnlyDictionary<DateOnly, int> counts);
 
     /// <summary>Full statistics, computed from history.</summary>
-    StreakSummary GetSummary(Guid habitId, DateOnly today);
-
-    /// <summary>Lightweight status for list views: uses the cached streak and only the current period's check-ins.</summary>
-    HabitStatus GetStatus(Habit habit, DateOnly today);
+    Task<StreakSummary> GetSummaryAsync(Guid habitId, DateOnly today);
 }
 
 /// <param name="Streak">Current streak, adjusted for missed periods.</param>
@@ -48,4 +47,10 @@ public sealed record HabitStatus(int Streak, int Done, int Target, bool IsDueTod
     public bool IsComplete => Done >= Target;
 
     public double Progress => Target == 0 ? 0 : Math.Min(1, (double)Done / Target);
+}
+
+/// <summary>A habit as shown in lists: its status plus recent check-ins for the 7-day strip.</summary>
+public sealed record HabitOverview(Habit Habit, HabitStatus Status, IReadOnlyDictionary<DateOnly, int> Recent)
+{
+    public int TodayCount(DateOnly today) => Recent.GetValueOrDefault(today);
 }
