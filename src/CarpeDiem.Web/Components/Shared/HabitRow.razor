@@ -38,7 +38,7 @@
                 var day = Today.AddDays(-i);
                 var count = _week.GetValueOrDefault(day);
                 var scheduled = Habit.Schedule.IsScheduled(day);
-                <span class="day @(count > 0 ? "done" : scheduled ? "missed" : "off") @(i == 0 ? "is-today" : null)"
+                <span class="day @(count > 0 ? "done" : !scheduled ? "off" : i > 0 && Habit.Recurrence.HasSpecificDays | Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 } ? "missed" : null) @(i == 0 ? "is-today" : null)"
                       title="@Format.Short(day)">@day.DayOfWeek.ToString()[0]</span>
             }
         </div>

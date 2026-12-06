@@ -23,11 +23,15 @@
 
 @foreach (var (date, tasks) in _days)
 {
-    <section class="date-group">
+    <section class="date-group @(tasks.Count == 0 ? "empty-day" : null)">
         <div class="section-header">
             <h2>@Format.Due(date, Today) <span class="muted">@(date.DayNumber - Today.DayNumber is >= 2 and < 7 ? Format.Short(date) : date.ToString("dddd", CultureInfo.InvariantCulture))</span></h2>
+            @if (tasks.Count == 0)
+            {
+                <span class="muted">Free</span>
+            }
         </div>
-        <TaskList Items="tasks" Today="Today" ShowDate="false" Empty="Nothing planned." />
+        <TaskList Items="tasks" Today="Today" ShowDate="false" />
     </section>
 }
 

@@ -416,7 +416,7 @@ h1:focus, h1:focus-visible { outline: none; }
 .bar { width: 100%; max-width: 22px; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 2px; transition: height 0.3s; }
 .bar.zero { background: var(--line); }
 .bar-col.is-today .bar { background: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
-.bar-label { font-size: 0.62rem; color: var(--muted); height: 14px; }
+.bar-label { font-size: 0.62rem; color: var(--muted); height: 14px; white-space: nowrap; }
 
 .rate-list { display: flex; flex-direction: column; gap: 10px; }
 .rate-row { display: grid; grid-template-columns: minmax(0, 1fr) 2fr auto; align-items: center; gap: 12px; }
@@ -450,3 +450,9 @@ h1:focus, h1:focus-visible { outline: none; }
 .dot.big { width: 14px; height: 14px; margin: 0 12px 0 0; vertical-align: 0.15em; }
 .icon.danger { color: var(--bad); }
 span.task-check { cursor: default; }
+kbd { font: 600 0.8em var(--sans); padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); }
+a.btn { text-decoration: none; }
+.date-group.empty-day { margin-top: 10px; }
+.date-group.empty-day .section-header { border-bottom-style: dashed; margin-bottom: 0; }
+.date-group.empty-day h2 { color: var(--muted); }
+.week-strip .day.missed { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); color: color-mix(in srgb, var(--bad) 60%, var(--muted)); }

@@ -48,7 +48,7 @@ else
             <span class="stat-label">Best streak</span>
         </div>
         <div class="stat">
-            <span class="stat-value">@_summary.CompletionRate.ToString("P0", CultureInfo.InvariantCulture)</span>
+            <span class="stat-value">@Format.Percent(_summary.CompletionRate)</span>
             <span class="stat-label">Completion rate</span>
         </div>
         <div class="stat">
@@ -70,7 +70,7 @@ else
             <h2>History</h2>
             <span class="muted">Click a day to fix a missed check-in</span>
         </div>
-        <Heatmap Habit="_habit" Today="Today" Weeks="40" />
+        <Heatmap Habit="_habit" Today="Today" Weeks="38" />
     </section>
 }
 

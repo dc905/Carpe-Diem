@@ -1,0 +1,97 @@
+@page "/settings"
+@inject DataStore Store
+@inject IClock Clock
+@inject IHabitService Habits
+@inject ITaskService Tasks
+@using CarpeDiem.Data
+
+<PageTitle>Settings · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Settings</h1>
+        <p class="subtitle">Your data, your backups.</p>
+    </div>
+</header>
+
+<div class="settings-card">
+    <h2>Backup</h2>
+    <p>Everything is saved to one JSON file on this computer. Download a copy now and then.</p>
+    <div class="settings-actions">
+        <a class="btn" href="export" download><Icon Name="download" Size="16" /> Download backup</a>
+        <label class="btn file-btn">
+            <Icon Name="upload" Size="16" /> Restore from backup
+            <InputFile OnChange="Import" accept=".json,application/json" />
+        </label>
+        @if (_message is not null)
+        {
+            <span class="@(_error ? "error" : "muted")">@_message</span>
+        }
+    </div>
+</div>
+
+<div class="settings-card">
+    <h2>Try it out</h2>
+    <p>Fill an empty app with a few habits (with two months of history) and some tasks, to see how everything looks.</p>
+    <div class="settings-actions">
+        <button class="btn" disabled="@(!_isEmpty)" @onclick="LoadSample"><Icon Name="plus" Size="16" /> Load sample data</button>
+        @if (!_isEmpty)
+        {
+            <span class="muted">Only available while the app is empty.</span>
+        }
+    </div>
+</div>
+
+<div class="settings-card">
+    <h2>About</h2>
+    <p>
+        Data file: <code>@(Store.FilePath ?? "in memory")</code><br />
+        Time zone: <code>@((Clock as ZonedClock)?.TimeZone.Id ?? "local")</code>. A new day (and streak period) starts at midnight there.
+        Change it with <code>CarpeDiem:TimeZone</code> in <code>appsettings.json</code>.
+    </p>
+    <p class="muted">Press <kbd>q</kbd> anywhere to jump to quick add.</p>
+</div>
+
+@code {
+    private string? _message;
+    private bool _error;
+    private bool _isEmpty;
+
+    protected override void OnParametersSet() =>
+        _isEmpty = Habits.GetHabits(includeArchived: true).Count == 0 && Tasks.Query(new TaskQuery { IncludeCompleted = true }).Count == 0;
+
+    private async Task Import(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            await using var upload = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
+            using var buffer = new MemoryStream();
+            await upload.CopyToAsync(buffer);
+            buffer.Position = 0;
+            Store.Import(buffer);
+
+            // Recompute cached streaks against today.
+            foreach (var habit in Habits.GetHabits(includeArchived: true))
+            {
+                Habits.Update(habit);
+            }
+
+            _error = false;
+            _message = $"Restored from {e.File.Name}.";
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or IOException)
+        {
+            _error = true;
+            _message = "That file couldn't be read as a Carpe Diem backup.";
+        }
+
+        OnParametersSet();
+    }
+
+    private void LoadSample()
+    {
+        SampleData.Load(Habits, Tasks, Clock.Today);
+        _message = null;
+        OnParametersSet();
+    }
+}

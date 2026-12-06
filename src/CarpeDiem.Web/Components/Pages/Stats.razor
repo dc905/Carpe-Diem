@@ -1,0 +1,122 @@
+@page "/stats"
+@inherits LiveComponent
+@inject ITaskService Tasks
+@inject IHabitService Habits
+
+<PageTitle>Stats · Carpe Diem</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Stats</h1>
+        <p class="subtitle">How the last 30 days went.</p>
+    </div>
+</header>
+
+<div class="stat-grid">
+    <div class="stat">
+        <span class="stat-value">@_thisWeek</span>
+        <span class="stat-label">Tasks done this week</span>
+    </div>
+    <div class="stat">
+        <span class="stat-value">@_average.ToString("0.#", CultureInfo.InvariantCulture)</span>
+        <span class="stat-label">Tasks per day (30 days)</span>
+    </div>
+    <div class="stat">
+        <span class="stat-value"><Icon Name="flame" Size="20" /> @_longestActive</span>
+        <span class="stat-label">Longest active streak</span>
+    </div>
+    <div class="stat">
+        <span class="stat-value">@_perfectDays</span>
+        <span class="stat-label">Days all habits done (30 days)</span>
+    </div>
+</div>
+
+<section class="section">
+    <div class="section-header">
+        <h2>Tasks completed</h2>
+        <span class="muted">Best day: @_best</span>
+    </div>
+    <div class="bars" role="img" aria-label="Tasks completed per day over the last 30 days">
+        @foreach (var (day, count) in _perDay)
+        {
+            <div class="bar-col @(day == Today ? "is-today" : null)" title="@($"{Format.Short(day)}: {Format.Plural(count, "task")}")">
+                <div class="bar @(count == 0 ? "zero" : null)" style="height:@(_max == 0 ? 0 : 100.0 * count / _max)%"></div>
+                <span class="bar-label">@(day.Day == 1 || day == _perDay[0].Day || day == Today ? Format.Short(day) : day.DayOfWeek == DayOfWeek.Monday ? day.Day.ToString(CultureInfo.InvariantCulture) : "")</span>
+            </div>
+        }
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-header">
+        <h2>Habits</h2>
+        <span class="muted">Completion rate since each habit started</span>
+    </div>
+    @if (_habits.Count == 0)
+    {
+        <p class="empty-line">No habits yet.</p>
+    }
+    <div class="rate-list">
+        @foreach (var (habit, summary) in _habits)
+        {
+            <a class="rate-row" href="@($"habits/{habit.Id}")" style="--habit:@habit.Color">
+                <span class="rate-name">@habit.Icon @habit.Name</span>
+                <span class="rate-track"><span class="rate-fill" style="width:@((summary.CompletionRate * 100).ToString("0.#", CultureInfo.InvariantCulture))%; display:block"></span></span>
+                <span class="rate-value">@Format.Percent(summary.CompletionRate)</span>
+            </a>
+        }
+    </div>
+</section>
+
+@code {
+    private List<(DateOnly Day, int Count)> _perDay = [];
+    private List<(Habit Habit, StreakSummary Summary)> _habits = [];
+    private int _max;
+    private int _thisWeek;
+    private double _average;
+    private int _longestActive;
+    private int _perfectDays;
+    private string _best = "-";
+
+    protected override void Load()
+    {
+        var start = Today.AddDays(-29);
+        var counts = Tasks.GetCompletions(start.ToDateTime(TimeOnly.MinValue))
+            .GroupBy(c => DateOnly.FromDateTime(c.CompletedAt))
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        _perDay = Enumerable.Range(0, 30).Select(i => start.AddDays(i)).Select(d => (d, counts.GetValueOrDefault(d))).ToList();
+        _max = _perDay.Max(x => x.Count);
+        _average = _perDay.Average(x => x.Count);
+        _thisWeek = _perDay.Where(x => x.Day >= Today.StartOfWeek()).Sum(x => x.Count);
+        _best = _max == 0 ? "-" : $"{Format.Short(_perDay.Last(x => x.Count == _max).Day)} ({_max})";
+
+        var habits = Habits.GetHabits();
+        _habits = habits.Select(h => (h, Habits.GetSummary(h.Id, Today))).OrderByDescending(x => x.Item2.CompletionRate).ToList();
+        _longestActive = _habits.Count == 0 ? 0 : _habits.Max(x => x.Summary.Current);
+        _perfectDays = CountPerfectDays(habits, start);
+    }
+
+    /// <summary>Days where every daily-scheduled habit due that day got its check-ins.</summary>
+    private int CountPerfectDays(IReadOnlyList<Habit> habits, DateOnly start)
+    {
+        var daily = habits.Where(h => h.Recurrence.Frequency == Frequency.Daily && h.Recurrence.Interval == 1 || h.Recurrence.HasSpecificDays).ToList();
+        if (daily.Count == 0)
+        {
+            return 0;
+        }
+
+        var entries = daily.ToDictionary(h => h.Id, h => Habits.GetEntries(h.Id, start, Today));
+        var perfect = 0;
+        for (var day = start; day < Today; day = day.AddDays(1))
+        {
+            var due = daily.Where(h => h.Schedule.IsScheduled(day)).ToList();
+            if (due.Count > 0 && due.All(h => entries[h.Id].GetValueOrDefault(day) >= h.TimesPerPeriod))
+            {
+                perfect++;
+            }
+        }
+
+        return perfect;
+    }
+}

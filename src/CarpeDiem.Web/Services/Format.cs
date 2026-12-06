@@ -32,6 +32,8 @@ public static class Format
     public static string DueClass(DateOnly date, DateOnly today) =>
         date < today ? "overdue" : date == today ? "today" : date.DayNumber - today.DayNumber < 7 ? "soon" : string.Empty;
 
+    public static string Percent(double ratio) => $"{Math.Round(ratio * 100):0}%";
+
     public static string PriorityClass(Priority priority) => $"p{(int)priority}";
 
     public static string Plural(int count, string singular, string? plural = null) =>
