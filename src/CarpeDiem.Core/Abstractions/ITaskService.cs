@@ -26,7 +26,7 @@ public interface ITaskService
 
     void Reopen(Guid id);
 
-    IReadOnlyList<TaskCompletion> GetCompletions(DateTime sinceUtc);
+    IReadOnlyList<TaskCompletion> GetCompletions(DateTime since);
 
     IReadOnlyList<string> GetLabels();
 

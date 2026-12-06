@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CarpeDiem.Core\CarpeDiem.Core.csproj" />
+    <ProjectReference Include="..\..\src\CarpeDiem.Data\CarpeDiem.Data.csproj" />
   </ItemGroup>
 
 </Project>
