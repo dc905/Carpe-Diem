@@ -104,6 +104,9 @@ namespace CarpeDiem.Data.Migrations
                     b.Property<int>("Count")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("Skipped")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("UserId")
                         .IsRequired()
                         .HasColumnType("text");
