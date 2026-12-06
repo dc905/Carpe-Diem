@@ -13,6 +13,9 @@ A habit tracker with streaks and a Todoist-style to-do list. Built with C#, Blaz
 - Streaks that understand the schedule: rest days never break a Mon/Wed/Thu streak, and "3× per week" counts whole weeks
 - Counted habits like "drink water 8×", with a progress ring that fills up during the day
 - Current and best streak, completion rate, a 7-day strip, and a history heatmap where you can fill in a missed day
+- Skip days for when you're sick or travelling: the streak is kept (it doesn't grow either)
+- Insights: your strongest and weakest weekdays, a weekly trend, and a habit-by-weekday grid
+- Reorder habits however you like
 
 **Tasks**
 - Natural-language quick add: `Submit lab tomorrow at 5pm p1 #school @urgent`
@@ -25,11 +28,13 @@ A habit tracker with streaks and a Todoist-style to-do list. Built with C#, Blaz
 - Every account's data is private, and every database query is filtered by the signed-in user
 - Live sync: check a habit off on your phone and your laptop updates instantly
 - Your own time zone, so your day and your streaks reset at your midnight
-- Backup download and restore, and full account deletion
+- Forgot-password emails, backup download and restore, and full account deletion
 
 | Habit detail | Phone, light and dark | Sign in |
 |---|---|---|
 | ![Habit detail](docs/screenshots/habit-detail.png) | ![Phone](docs/screenshots/mobile.png) | ![Sign in](docs/screenshots/sign-in.png) |
+
+![Insights](docs/screenshots/insights.png)
 
 ## Run it locally
 
@@ -92,6 +97,10 @@ The buttons only appear once their keys are set. Add these as environment variab
 | `Authentication__Apple__KeyId` | The key's ID |
 | `Authentication__Apple__PrivateKey` | The contents of the `.p8` file (`\n` for line breaks is fine) |
 
+### Optional: password-reset emails
+
+Create a free account at [resend.com](https://resend.com) and an API key, then set `Email__ResendApiKey`. To send from your own address, verify a domain in Resend and set `Email__From` (e.g. `Carpe Diem <hello@yourdomain.com>`). Without a domain, Resend's test sender only delivers to the email you signed up to Resend with. That's fine while it's just you. Without any key, reset links are written to the app's log instead.
+
 ### Other settings
 
 | Variable | Default | Meaning |
@@ -138,6 +147,8 @@ tests/
 - Passwords are hashed by ASP.NET Core Identity, with lockout after repeated failures.
 - Open sessions are re-checked every 30 minutes, so a password change signs out other devices.
 - Sign-in redirects can only point inside the site.
+- Sign-in, sign-up and password-reset pages allow 20 requests a minute per IP address.
+- "Forgot password" gives the same answer whether or not an account exists, and reset links expire after 2 hours.
 - Every data query is scoped to the signed-in user, and tests check that one account can't read or change another's data.
 - Cookie-encryption keys are stored in the database, so redeploys don't sign everyone out.
 
@@ -147,7 +158,9 @@ Migrations target PostgreSQL and live in `src/CarpeDiem.Data/Migrations`; the ap
 
 ## Roadmap
 
-- [ ] Password reset by email
-- [ ] Reminders and notifications
-- [ ] Drag-and-drop ordering for tasks and habits
-- [ ] Streak freezes / skip days
+- [x] Password reset by email
+- [x] Skip days that keep streaks alive
+- [x] Habit reordering
+- [x] Weekday insights
+- [ ] Reminders and push notifications
+- [ ] Drag-and-drop ordering for tasks
