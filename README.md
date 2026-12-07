@@ -30,11 +30,31 @@ A habit tracker with streaks and a Todoist-style to-do list. Built with C#, Blaz
 - Your own time zone, so your day and your streaks reset at your midnight
 - Forgot-password emails, backup download and restore, and full account deletion
 
+**Focus and distractions**
+- Focus timer (15/25/50/90 min or custom) that can count as a check-in for a habit
+- iPhone: starting a session runs a Shortcut that turns on a Focus mode, so iOS blocks the apps you choose
+- Computer: a browser extension (Chrome, Edge, Brave, Arc) blocks YouTube, Instagram, TikTok… during focus sessions, and until the habits you pick are done for the day. You can check those habits in from the block page
+
+**Staying on track**
+- Push reminders on your phone and computer: per-habit reminder times, a heads-up before timed tasks, a morning brief and an evening check-in
+- Daily mood and a one-line note, with mood trends on Stats
+- Weekly review: completion, focus time, mood, your weakest habit and suggestions. With an Anthropic API key it's written by Claude (only totals and habit names are sent)
+- Accountability partner: a private link that shows a friend the streaks you choose, nothing else
+
+**Calendar and import**
+- Your classes and shifts on Today and Upcoming, from your Google or Apple calendar's private iCal link
+- Your tasks in Google Calendar, Apple Calendar or Outlook, through a private subscription link
+- One-click import of your Todoist projects and tasks (priorities, dates, repeats, labels, sub-tasks)
+
 | Habit detail | Phone, light and dark | Sign in |
 |---|---|---|
 | ![Habit detail](docs/screenshots/habit-detail.png) | ![Phone](docs/screenshots/mobile.png) | ![Sign in](docs/screenshots/sign-in.png) |
 
 ![Insights](docs/screenshots/insights.png)
+
+| Focus on iPhone | Weekly review | Shared streaks | Browser block page |
+|---|---|---|---|
+| ![Focus](docs/screenshots/focus.png) | ![Weekly review](docs/screenshots/weekly-review.png) | ![Share page](docs/screenshots/share.png) | ![Blocked](docs/screenshots/extension-blocked.png) |
 
 ## Run it locally
 
@@ -101,12 +121,30 @@ The buttons only appear once their keys are set. Add these as environment variab
 
 Create a free account at [resend.com](https://resend.com) and an API key, then set `Email__ResendApiKey`. To send from your own address, verify a domain in Resend and set `Email__From` (e.g. `Carpe Diem <hello@yourdomain.com>`). Without a domain, Resend's test sender only delivers to the email you signed up to Resend with. That's fine while it's just you. Without any key, reset links are written to the app's log instead.
 
+### Optional: AI weekly review
+
+Create a key at [console.anthropic.com](https://console.anthropic.com) and set `AI__AnthropicApiKey`. `AI__Model` picks the model (default `claude-haiku-5-5`, the cheapest; a review costs a fraction of a cent). Without a key, the review page shows rule-based suggestions instead.
+
+### Reminders and the free Render plan
+
+Reminders are sent by the server every minute. Render's free plan puts the app to sleep after 15 minutes without visitors, and a sleeping app sends nothing. Either use a paid instance, or point a free uptime monitor (e.g. [UptimeRobot](https://uptimerobot.com)) at `https://your-app.onrender.com/health` every 5 minutes.
+
+On iPhone, push notifications only work once Carpe Diem is added to the Home Screen (iOS 16.4+). Then open **Settings → Notifications → Turn on for this device**. Set `Push__Subject` to `mailto:you@example.com` so push services can reach you if something goes wrong; the push keys are generated and stored in the database automatically.
+
+### Set up blocking
+
+- **iPhone:** in Settings → Focus, create a Focus that only allows the apps you need. In Shortcuts, make `Focus On` (Set Focus → On) and `Focus Off`. Type those names in Carpe Diem → Settings → Focus & blocking.
+- **Computer:** in Settings → Focus & blocking, download the extension, unzip it, open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and choose the folder. Create a key on the same page and paste it with your site's address into the extension's settings. Sites and unlock habits are edited in the app.
+
 ### Other settings
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ConnectionStrings__Default` | *(empty: local SQLite)* | PostgreSQL connection string, in `postgresql://` or `Host=…` form |
 | `CarpeDiem__DefaultTimeZone` | `America/Toronto` | Time zone for accounts that haven't picked one. New accounts use their browser's time zone automatically |
+| `AI__AnthropicApiKey`, `AI__Model` | *(empty)*, `claude-haiku-5-5` | AI weekly review |
+| `Push__Subject` | *(empty)* | Contact for push services, e.g. `mailto:you@example.com` |
+| `Email__ResendApiKey`, `Email__From` | *(empty)* | Password-reset emails |
 
 ## Quick-add cheat sheet
 
@@ -162,5 +200,9 @@ Migrations target PostgreSQL and live in `src/CarpeDiem.Data/Migrations`; the ap
 - [x] Skip days that keep streaks alive
 - [x] Habit reordering
 - [x] Weekday insights
-- [ ] Reminders and push notifications
+- [x] Reminders and push notifications
+- [x] Focus sessions, app blocking (iPhone Focus) and site blocking (browser extension)
+- [x] Calendar both ways, Todoist import
+- [x] Mood journal, weekly review, accountability sharing
+- [ ] Native iPhone app (Screen Time API for real app blocking)
 - [ ] Drag-and-drop ordering for tasks
