@@ -1,0 +1,32 @@
+:root { --ink: #111; --muted: #6b6b6b; --line: #ececec; --field: #f4f4f2; --good: #1f8f5f; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 1.5rem; letter-spacing: -0.02em; margin: 0; }
+h2 { font-size: 0.8rem; color: var(--muted); font-weight: 600; margin: 14px 0 6px; }
+header { display: flex; align-items: center; gap: 10px; }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; background: var(--ink); color: #fff; padding: 9px 16px; cursor: pointer; }
+button.ghost { background: var(--field); color: var(--ink); }
+button:disabled { opacity: 0.55; cursor: default; }
+input { font: inherit; width: 100%; margin-top: 6px; padding: 11px 14px; border: 0; border-radius: 12px; background: var(--field); }
+input:focus { outline: 2px solid var(--ink); }
+label { display: block; font-weight: 600; margin: 14px 0; }
+a { color: var(--ink); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.hint { color: var(--muted); font-size: 0.86rem; }
+.error { color: #c0392b; }
+
+.popup { width: 300px; padding: 16px; }
+.popup .state { font-weight: 600; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--field); }
+.popup .state.open { background: color-mix(in srgb, var(--good) 12%, #fff); }
+.popup #habits { display: flex; flex-direction: column; gap: 6px; }
+.popup .habit { background: var(--field); color: var(--ink); text-align: left; border-radius: 12px; }
+.popup .habit.done { color: var(--good); }
+.popup #focus { margin-top: 14px; }
+.popup footer { margin-top: 16px; color: var(--muted); font-size: 0.82rem; }
+
+.page { min-height: 100vh; display: grid; place-items: center; background: #fafaf8; padding: 24px; }
+.page .card { background: #fff; border-radius: 24px; padding: 32px; max-width: 460px; width: 100%; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 12px 32px rgba(0,0,0,.06); }
+.blocked .card { text-align: center; }
+.blocked h1 { font-size: 2rem; margin-top: 12px; }
+.blocked #reason { font-size: 1.05rem; color: var(--ink); }

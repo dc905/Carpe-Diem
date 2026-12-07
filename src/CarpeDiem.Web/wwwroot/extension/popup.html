@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="popup">
+  <header><img src="icon-32.png" alt="" /><strong>Carpe Diem</strong></header>
+  <p id="state" class="state">Checking…</p>
+  <p id="error" class="error" hidden></p>
+  <section id="unlock" hidden>
+    <h2>Unlock by finishing</h2>
+    <div id="habits"></div>
+  </section>
+  <section id="focus">
+    <div id="focus-on" hidden>
+      <p id="focus-text"></p>
+      <button id="stop" class="ghost">End session</button>
+    </div>
+    <div id="focus-off" class="row">
+      <button data-min="25">Focus 25 min</button>
+      <button data-min="50">50 min</button>
+    </div>
+  </section>
+  <footer><a id="open" href="#">Open Carpe Diem</a> · <a href="options.html" target="_blank">Settings</a></footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
