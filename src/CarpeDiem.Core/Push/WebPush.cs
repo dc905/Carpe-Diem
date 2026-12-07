@@ -163,6 +163,9 @@ public static class WebPush
     }
 }
 
+/// <summary>What a notification shows. <see cref="Url"/> opens when it's tapped.</summary>
+public sealed record PushMessage(string Title, string Body, string Url = "/", string? Tag = null);
+
 public static class Base64Url
 {
     public static string Encode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
