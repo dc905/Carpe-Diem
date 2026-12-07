@@ -15,3 +15,65 @@ document.addEventListener("keydown", (e) => {
         input.focus();
     }
 });
+
+// Helpers called from Blazor (focus timer, notifications, Shortcuts).
+window.carpe = {
+    isApple() {
+        return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    },
+
+    // Runs an iPhone Shortcut by name (e.g. one that turns on a Focus mode). Does nothing elsewhere.
+    runShortcut(name) {
+        if (!name || !this.isApple()) return false;
+        window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+        return true;
+    },
+
+    async askNotificationPermission() {
+        if (!("Notification" in window)) return "unsupported";
+        if (Notification.permission === "default") return await Notification.requestPermission();
+        return Notification.permission;
+    },
+
+    async notifyLocal(title, body) {
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        const reg = await navigator.serviceWorker?.getRegistration();
+        if (reg) reg.showNotification(title, { body, icon: "icon-192.png", badge: "icon-192.png" });
+        else new Notification(title, { body, icon: "icon-192.png" });
+    },
+
+    // Subscribes this device to push reminders and returns what the server needs to reach it.
+    async subscribePush(publicKey) {
+        const device = navigator.userAgent.includes("iPhone") ? "iPhone"
+            : navigator.userAgent.includes("Android") ? "Android"
+            : navigator.userAgent.includes("Mac") ? "Mac"
+            : navigator.userAgent.includes("Windows") ? "Windows" : "Browser";
+        try {
+            if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+                const standalone = window.matchMedia("(display-mode: standalone)").matches;
+                return { error: this.isApple() && !standalone
+                    ? "On iPhone, first add Carpe Diem to your Home Screen (Share → Add to Home Screen), then open it from there."
+                    : "This browser doesn't support notifications." };
+            }
+            const permission = await Notification.requestPermission();
+            if (permission !== "granted") return { error: "Notifications are blocked. Allow them in your browser or phone settings." };
+            const reg = await navigator.serviceWorker.register("sw.js");
+            await navigator.serviceWorker.ready;
+            const key = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(publicKey.length / 4) * 4, "=")), c => c.charCodeAt(0));
+            let sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                const current = new Uint8Array(sub.options.applicationServerKey || []);
+                if (current.length && current.join() !== key.join()) { await sub.unsubscribe(); sub = null; }
+            }
+            sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+            const json = sub.toJSON();
+            return { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth, device, error: null };
+        } catch (e) {
+            return { error: `Couldn't turn on notifications: ${e.message || e}` };
+        }
+    },
+};
+
+if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => { }));
+}
