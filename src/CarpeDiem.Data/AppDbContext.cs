@@ -27,6 +27,22 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<TaskCompletion> TaskCompletions => Set<TaskCompletion>();
 
+    public DbSet<DailyEntry> DailyEntries => Set<DailyEntry>();
+
+    public DbSet<FocusSession> FocusSessions => Set<FocusSession>();
+
+    public DbSet<UserPreferences> Preferences => Set<UserPreferences>();
+
+    public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+
+    public DbSet<WeeklyReview> WeeklyReviews => Set<WeeklyReview>();
+
+    public DbSet<SentNotification> SentNotifications => Set<SentNotification>();
+
+    public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -98,6 +114,101 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             task.HasOne<AppUser>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
             task.HasOne<Project>().WithMany().HasForeignKey(t => t.ProjectId).OnDelete(DeleteBehavior.SetNull);
             task.HasOne<TodoTask>().WithMany().HasForeignKey(t => t.ParentId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        var guidList = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<List<Guid>, string>(
+            list => string.Join(',', list),
+            text => text.Length == 0 ? new List<Guid>() : text.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse).ToList());
+        var guidListComparer = new ValueComparer<List<Guid>>(
+            (a, b) => (a ?? new List<Guid>()).SequenceEqual(b ?? new List<Guid>()),
+            list => list.Aggregate(0, (hash, id) => HashCode.Combine(hash, id.GetHashCode())),
+            list => list.ToList());
+
+        builder.Entity<DailyEntry>(entry =>
+        {
+            entry.ToTable("daily_entries");
+            entry.HasKey(e => new { e.UserId, e.Date });
+            entry.Property(e => e.Note).HasMaxLength(2000);
+            entry.HasOne<AppUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<FocusSession>(session =>
+        {
+            session.ToTable("focus_sessions");
+            session.HasKey(s => s.Id);
+            session.Property(s => s.UserId).IsRequired();
+            session.Property(s => s.Label).HasMaxLength(120);
+            session.Ignore(s => s.PlannedEnd);
+            session.HasIndex(s => new { s.UserId, s.StartedAt });
+            session.HasOne<AppUser>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<UserPreferences>(prefs =>
+        {
+            prefs.ToTable("user_preferences");
+            prefs.HasKey(p => p.UserId);
+            prefs.Property(p => p.FocusStartShortcut).HasMaxLength(100);
+            prefs.Property(p => p.FocusEndShortcut).HasMaxLength(100);
+            prefs.Property(p => p.BlockedSites).HasConversion(labels, labelsComparer).HasMaxLength(4000);
+            prefs.Property(p => p.UnlockHabitIds).HasConversion(guidList, guidListComparer).HasMaxLength(4000);
+            prefs.Property(p => p.SharedHabitIds).HasConversion(guidList, guidListComparer).HasMaxLength(4000);
+            prefs.Property(p => p.CalendarFeedToken).HasMaxLength(64);
+            prefs.Property(p => p.ShareToken).HasMaxLength(64);
+            prefs.Property(p => p.ExternalCalendarUrl).HasMaxLength(2000);
+            prefs.HasIndex(p => p.CalendarFeedToken).IsUnique();
+            prefs.HasIndex(p => p.ShareToken).IsUnique();
+            prefs.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ApiToken>(token =>
+        {
+            token.ToTable("api_tokens");
+            token.HasKey(t => t.Id);
+            token.Property(t => t.UserId).IsRequired();
+            token.Property(t => t.Name).HasMaxLength(80);
+            token.Property(t => t.Prefix).HasMaxLength(16);
+            token.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasOne<AppUser>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<PushSubscription>(push =>
+        {
+            push.ToTable("push_subscriptions");
+            push.HasKey(p => p.Id);
+            push.Property(p => p.UserId).IsRequired();
+            push.Property(p => p.Endpoint).HasMaxLength(1000).IsRequired();
+            push.Property(p => p.P256dh).HasMaxLength(200);
+            push.Property(p => p.Auth).HasMaxLength(100);
+            push.Property(p => p.Device).HasMaxLength(200);
+            push.HasIndex(p => p.Endpoint).IsUnique();
+            push.HasIndex(p => p.UserId);
+            push.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<WeeklyReview>(review =>
+        {
+            review.ToTable("weekly_reviews");
+            review.HasKey(r => new { r.UserId, r.WeekStart });
+            review.Property(r => r.Text).HasMaxLength(8000);
+            review.HasOne<AppUser>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<SentNotification>(sent =>
+        {
+            sent.ToTable("sent_notifications");
+            sent.HasKey(n => new { n.UserId, n.Key });
+            sent.Property(n => n.Key).HasMaxLength(120);
+            sent.HasIndex(n => n.SentAt);
+            sent.HasOne<AppUser>().WithMany().HasForeignKey(n => n.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<AppSecret>(secret =>
+        {
+            secret.ToTable("app_secrets");
+            secret.HasKey(s => s.Name);
+            secret.Property(s => s.Name).HasMaxLength(64);
+            secret.Property(s => s.Value).HasMaxLength(4000);
         });
 
         builder.Entity<TaskCompletion>(completion =>

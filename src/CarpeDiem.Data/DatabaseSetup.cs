@@ -18,6 +18,13 @@ public static class DatabaseSetup
         services.AddScoped<IHabitService, HabitService>();
         services.AddScoped<ITaskService, TaskService>();
         services.AddScoped<IAccountDataService, AccountDataService>();
+        services.AddScoped<IJournalService, JournalService>();
+        services.AddScoped<IFocusService, FocusService>();
+        services.AddScoped<IPreferencesService, PreferencesService>();
+        services.AddScoped<IApiTokenService, ApiTokenService>();
+        services.AddScoped<IPushSubscriptionService, PushSubscriptionService>();
+        services.AddScoped<IWeeklyReviewStore, WeeklyReviewStore>();
+        services.AddSingleton<AccountLookup>();
         return services;
     }
 

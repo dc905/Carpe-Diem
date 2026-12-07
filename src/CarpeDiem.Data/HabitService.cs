@@ -114,6 +114,7 @@ public sealed class HabitService(
             existing.TimesPerPeriod = clean.TimesPerPeriod;
             existing.StartDate = clean.StartDate == default ? existing.StartDate : clean.StartDate;
             existing.IsArchived = clean.IsArchived;
+            existing.ReminderTime = clean.ReminderTime;
 
             // The schedule may have changed, so recount from history.
             var entries = await db.HabitEntries.Where(e => e.HabitId == existing.Id).AsNoTracking().ToListAsync();

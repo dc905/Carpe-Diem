@@ -31,6 +31,8 @@ public sealed class AccountDataService(
             Projects = await db.Projects.Where(p => p.UserId == userId).OrderBy(p => p.Order).AsNoTracking().ToListAsync(),
             Tasks = await db.Tasks.Where(t => t.UserId == userId).OrderBy(t => t.CreatedAt).AsNoTracking().ToListAsync(),
             Completions = await db.TaskCompletions.Where(c => c.UserId == userId).OrderBy(c => c.CompletedAt).AsNoTracking().ToListAsync(),
+            Journal = await db.DailyEntries.Where(e => e.UserId == userId).OrderBy(e => e.Date).AsNoTracking().ToListAsync(),
+            FocusSessions = await db.FocusSessions.Where(f => f.UserId == userId).OrderBy(f => f.StartedAt).AsNoTracking().ToListAsync(),
         };
         return JsonSerializer.SerializeToUtf8Bytes(backup, JsonOptions);
     }
@@ -103,6 +105,22 @@ public sealed class AccountDataService(
             habit.CreatedAt = DateTime.SpecifyKind(habit.CreatedAt, DateTimeKind.Utc);
         }
 
+        var journal = backup.Journal
+            .GroupBy(e => e.Date)
+            .Select(g => new DailyEntry { UserId = userId, Date = g.Key, Mood = g.Last().Mood, Note = g.Last().Note })
+            .ToList();
+
+        foreach (var session in backup.FocusSessions)
+        {
+            session.Id = Guid.NewGuid();
+            session.UserId = userId;
+            session.HabitId = MapOptional(session.HabitId);
+            session.TaskId = MapOptional(session.TaskId);
+            session.StartedAt = DateTime.SpecifyKind(session.StartedAt, DateTimeKind.Utc);
+            session.EndedAt ??= session.StartedAt.AddMinutes(session.PlannedMinutes);
+            session.EndedAt = DateTime.SpecifyKind(session.EndedAt.Value, DateTimeKind.Utc);
+        }
+
         await using var db = await dbFactory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
         await DeleteAllCore(db, userId);
@@ -112,6 +130,8 @@ public sealed class AccountDataService(
         db.Projects.AddRange(backup.Projects);
         db.HabitEntries.AddRange(entries);
         db.TaskCompletions.AddRange(backup.Completions);
+        db.DailyEntries.AddRange(journal);
+        db.FocusSessions.AddRange(backup.FocusSessions);
         await db.SaveChangesAsync();
 
         foreach (var level in Levels(backup.Tasks))
@@ -148,6 +168,9 @@ public sealed class AccountDataService(
         await db.TaskCompletions.Where(c => c.UserId == userId).ExecuteDeleteAsync();
         await db.Tasks.Where(t => t.UserId == userId).ExecuteDeleteAsync();
         await db.Projects.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await db.DailyEntries.Where(e => e.UserId == userId).ExecuteDeleteAsync();
+        await db.FocusSessions.Where(f => f.UserId == userId).ExecuteDeleteAsync();
+        await db.WeeklyReviews.Where(r => r.UserId == userId).ExecuteDeleteAsync();
     }
 
     /// <summary>Splits tasks into levels (top-level first, then their children, …).</summary>
@@ -177,7 +200,7 @@ public sealed class AccountDataService(
 
     private sealed class Backup
     {
-        public int Version { get; set; } = 2;
+        public int Version { get; set; } = 3;
 
         public List<Habit> Habits { get; set; } = [];
 
@@ -188,5 +211,9 @@ public sealed class AccountDataService(
         public List<TodoTask> Tasks { get; set; } = [];
 
         public List<TaskCompletion> Completions { get; set; } = [];
+
+        public List<DailyEntry> Journal { get; set; } = [];
+
+        public List<FocusSession> FocusSessions { get; set; } = [];
     }
 }

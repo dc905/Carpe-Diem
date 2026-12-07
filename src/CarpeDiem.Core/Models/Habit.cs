@@ -27,6 +27,9 @@ public sealed class Habit
 
     public DateOnly StartDate { get; set; }
 
+    /// <summary>Send a reminder at this time on scheduled days if the habit isn't done yet.</summary>
+    public TimeOnly? ReminderTime { get; set; }
+
     public bool IsArchived { get; set; }
 
     public int Order { get; set; }

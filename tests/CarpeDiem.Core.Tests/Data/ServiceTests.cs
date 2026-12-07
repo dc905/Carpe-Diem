@@ -525,3 +525,141 @@ public class DatabaseSetupTests
         Assert.False(DatabaseSetup.IsSqlite(connection));
     }
 }
+
+public sealed class ExtraServiceTests : IDisposable
+{
+    private static readonly DateOnly Today = new(2026, 12, 7);
+
+    private readonly TestDatabase _db = new();
+    private readonly FixedClock _clock = new(new DateTime(2026, 12, 7, 15, 0, 0));
+    private readonly TestUser _alice = new("alice");
+
+    public void Dispose() => _db.Dispose();
+
+    private HabitService Habits(TestUser? user = null) => new(_db.Factory, user ?? _alice, _clock, _db.Hub);
+
+    [Fact]
+    public async Task Journal_saves_and_clears_entries()
+    {
+        var journal = new JournalService(_db.Factory, _alice, _db.Hub);
+
+        await journal.SaveAsync(Today, 4, "  Good gym session  ");
+        var entry = await journal.GetAsync(Today);
+        Assert.Equal(4, entry!.Mood);
+        Assert.Equal("Good gym session", entry.Note);
+
+        await journal.SaveAsync(Today, 9, null); // invalid mood and no note: clears
+        Assert.Null(await journal.GetAsync(Today));
+    }
+
+    [Fact]
+    public async Task Completed_focus_session_checks_in_its_habit()
+    {
+        var habit = await Habits().CreateAsync(new Habit { Name = "Study", StartDate = Today });
+        var focus = new FocusService(_db.Factory, _alice, _clock, Habits(), _db.Hub);
+
+        var session = await focus.StartAsync("Study for SOEN 363", 50, habit.Id);
+        Assert.NotNull(await focus.GetActiveAsync());
+
+        await focus.FinishAsync(completed: true);
+
+        Assert.Null(await focus.GetActiveAsync());
+        Assert.Equal(1, (await Habits().GetEntriesAsync(habit.Id, Today, Today))[Today]);
+        var stored = Assert.Single(await focus.GetSinceAsync(_clock.UtcNow.AddHours(-1)));
+        Assert.Equal(session.Id, stored.Id);
+        Assert.True(stored.Completed);
+    }
+
+    [Fact]
+    public async Task Focus_session_that_runs_out_is_completed_automatically()
+    {
+        var habit = await Habits().CreateAsync(new Habit { Name = "Read", StartDate = Today });
+        var focus = new FocusService(_db.Factory, _alice, _clock, Habits(), _db.Hub);
+        await focus.StartAsync("Read", 25, habit.Id);
+
+        _clock.LocalNow = _clock.LocalNow.AddMinutes(30);
+
+        Assert.Null(await focus.GetActiveAsync());
+        var session = Assert.Single(await focus.GetSinceAsync(DateTime.UnixEpoch));
+        Assert.True(session.Completed);
+        Assert.Equal(session.StartedAt.AddMinutes(25), session.EndedAt);
+        Assert.Single(await Habits().GetEntriesAsync(habit.Id, Today, Today));
+    }
+
+    [Fact]
+    public async Task Stopping_early_does_not_check_in()
+    {
+        var habit = await Habits().CreateAsync(new Habit { Name = "Read", StartDate = Today });
+        var focus = new FocusService(_db.Factory, _alice, _clock, Habits(), _db.Hub);
+        await focus.StartAsync("Read", 25, habit.Id);
+
+        await focus.FinishAsync(completed: false);
+
+        Assert.Empty(await Habits().GetEntriesAsync(habit.Id, Today, Today));
+    }
+
+    [Fact]
+    public async Task Preferences_clean_up_sites_and_tokens_resolve_to_the_owner()
+    {
+        var prefs = new PreferencesService(_db.Factory, _alice, _db.Hub);
+        var settings = await prefs.GetAsync();
+        settings.BlockedSites = ["https://www.YouTube.com/watch?v=1", "reddit.com", "REDDIT.com", "not a site", ""];
+        await prefs.SaveAsync(settings);
+
+        Assert.Equal(new[] { "youtube.com", "reddit.com" }, (await prefs.GetAsync()).BlockedSites);
+
+        var lookup = new AccountLookup(_db.Factory);
+        var calendar = await prefs.ResetCalendarTokenAsync();
+        var share = await prefs.SetSharingAsync(true);
+        Assert.Equal("alice", (await lookup.FindByCalendarTokenAsync(calendar))!.UserId);
+        Assert.Equal("alice", (await lookup.FindByShareTokenAsync(share!))!.UserId);
+
+        await prefs.SetSharingAsync(false);
+        Assert.Null(await lookup.FindByShareTokenAsync(share!));
+        Assert.Null(await lookup.FindByCalendarTokenAsync("guess"));
+    }
+
+    [Fact]
+    public async Task Api_tokens_are_stored_hashed_and_can_be_revoked()
+    {
+        var tokens = new ApiTokenService(_db.Factory, _alice);
+        var (token, secret) = await tokens.CreateAsync("Chrome on my laptop");
+        var lookup = new AccountLookup(_db.Factory);
+
+        Assert.StartsWith("cd_", secret);
+        Assert.Equal("alice", (await lookup.FindByApiTokenAsync(secret))!.UserId);
+        Assert.NotEqual(secret, (await tokens.ListAsync())[0].TokenHash);
+        Assert.Null(await lookup.FindByApiTokenAsync(secret + "x"));
+
+        await tokens.RevokeAsync(token.Id);
+        Assert.Null(await lookup.FindByApiTokenAsync(secret));
+    }
+
+    [Fact]
+    public async Task Notifications_are_marked_sent_once()
+    {
+        var lookup = new AccountLookup(_db.Factory);
+
+        Assert.True(await lookup.TryMarkSentAsync("alice", "habit:1:2026-12-07"));
+        Assert.False(await lookup.TryMarkSentAsync("alice", "habit:1:2026-12-07"));
+        Assert.True(await lookup.TryMarkSentAsync("bob", "habit:1:2026-12-07"));
+    }
+
+    [Fact]
+    public async Task Push_subscriptions_list_per_user_and_secrets_are_created_once()
+    {
+        var push = new PushSubscriptionService(_db.Factory, _alice);
+        await push.SaveAsync("https://fcm.googleapis.com/fcm/send/abc", "key", "auth", "Chrome");
+        await push.SaveAsync("https://fcm.googleapis.com/fcm/send/abc", "key2", "auth2", "Chrome");
+        await Assert.ThrowsAsync<ArgumentException>(() => push.SaveAsync("http://insecure.example/x", "k", "a", null));
+
+        var lookup = new AccountLookup(_db.Factory);
+        Assert.Equal("key2", Assert.Single(await push.ListAsync()).P256dh);
+        Assert.Equal("alice", Assert.Single(await lookup.UsersWithPushAsync()).UserId);
+
+        var first = await lookup.GetOrAddSecretAsync("vapid", () => "one");
+        var second = await lookup.GetOrAddSecretAsync("vapid", () => "two");
+        Assert.Equal("one", first);
+        Assert.Equal("one", second);
+    }
+}
