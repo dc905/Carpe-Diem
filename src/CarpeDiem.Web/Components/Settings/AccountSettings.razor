@@ -1,4 +1,3 @@
-@page "/settings"
 @using CarpeDiem.Data
 @using Microsoft.AspNetCore.Identity
 @inject IAccountDataService Data
@@ -8,15 +7,6 @@
 @inject UserManager<AppUser> Users
 @inject ICurrentUser User
 @inject NavigationManager Nav
-
-<PageTitle>Settings · Carpe Diem</PageTitle>
-
-<header class="page-head">
-    <div>
-        <p class="eyebrow">Account</p>
-        <h1>Settings</h1>
-    </div>
-</header>
 
 @if (_user is not null)
 {

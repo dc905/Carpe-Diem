@@ -1,0 +1,146 @@
+@inject IPreferencesService Preferences
+@inject IPushSubscriptionService Subscriptions
+@inject PushSender Push
+@inject ICurrentUser User
+@inject IJSRuntime JS
+@using CarpeDiem.Core.Push
+
+<section class="card">
+    <div class="card-head"><h2>Push notifications</h2></div>
+    <p class="card-text">
+        Get reminders for habits, tasks with a time, a morning summary and an evening check-in.
+        On iPhone, first add Carpe Diem to your Home Screen (Share → Add to Home Screen) and open it from there. Apple only allows notifications for installed web apps.
+    </p>
+    <div class="card-actions start">
+        <button class="btn primary" @onclick="Enable" disabled="@_busy"><Icon Name="bell" Size="16" /> Turn on for this device</button>
+        @if (_devices.Count > 0)
+        {
+            <button class="btn" @onclick="Test" disabled="@_busy">Send a test</button>
+        }
+    </div>
+    @if (_message is not null)
+    {
+        <p class="@(_error ? "error" : "muted")">@_message</p>
+    }
+    @if (_devices.Count > 0)
+    {
+        <div class="rows">
+            @foreach (var device in _devices)
+            {
+                <div class="link-row">
+                    <span class="link-row-icon"><Icon Name="bell" Size="16" /></span>
+                    <span class="link-row-text">@(device.Device ?? "Browser") <span class="muted">· added @Format.Short(DateOnly.FromDateTime(device.CreatedAt))</span></span>
+                    <button class="icon-btn" @onclick="() => Remove(device.Endpoint)" aria-label="Stop notifications on this device"><Icon Name="x" /></button>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@if (_prefs is not null)
+{
+    <section class="card">
+        <div class="card-head"><h2>When to remind you</h2></div>
+        <div class="field-grid">
+            <label>
+                <span>Morning summary</span>
+                <input type="time" @bind="_prefs.MorningBriefTime" />
+            </label>
+            <label>
+                <span>Evening check-in</span>
+                <input type="time" @bind="_prefs.EveningCheckInTime" />
+            </label>
+            <label class="span-2">
+                <span>Remind me about timed tasks</span>
+                <select @bind="_prefs.TaskReminderLeadMinutes">
+                    <option value="0">At the time</option>
+                    <option value="5">5 minutes before</option>
+                    <option value="10">10 minutes before</option>
+                    <option value="30">30 minutes before</option>
+                    <option value="60">1 hour before</option>
+                </select>
+            </label>
+        </div>
+        <p class="card-text small">Clear a time to turn that reminder off. Habit reminders are set on each habit (Edit → Reminder).</p>
+        <div class="card-actions">
+            @if (_saved)
+            {
+                <span class="muted">Saved</span>
+            }
+            <button class="btn primary" @onclick="Save">Save</button>
+        </div>
+    </section>
+}
+
+@code {
+    private UserPreferences? _prefs;
+    private IReadOnlyList<PushSubscription> _devices = [];
+    private string? _message;
+    private bool _error;
+    private bool _busy;
+    private bool _saved;
+
+    private sealed record BrowserSubscription(string? Endpoint, string? P256dh, string? Auth, string? Device, string? Error);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _prefs = await Preferences.GetAsync();
+        _devices = await Subscriptions.ListAsync();
+    }
+
+    private async Task Enable()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            var key = await Push.GetPublicKeyAsync();
+            var result = await JS.InvokeAsync<BrowserSubscription>("carpe.subscribePush", key);
+            if (result.Error is not null || result.Endpoint is null)
+            {
+                _error = true;
+                _message = result.Error ?? "This browser can't receive notifications.";
+                return;
+            }
+
+            await Subscriptions.SaveAsync(result.Endpoint, result.P256dh!, result.Auth!, result.Device);
+            _devices = await Subscriptions.ListAsync();
+            _error = false;
+            _message = "Notifications are on for this device.";
+        }
+        catch (JSException ex)
+        {
+            _error = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Test()
+    {
+        _busy = true;
+        var sent = await Push.SendToUserAsync(User.UserId, new PushMessage("It works 🎉", "Carpe Diem can reach this device.", "/settings?section=notifications", "test"));
+        _devices = await Subscriptions.ListAsync();
+        _error = sent == 0;
+        _message = sent == 0 ? "No device accepted the test. Try turning notifications on again." : $"Sent to {Format.Plural(sent, "device")}.";
+        _busy = false;
+    }
+
+    private async Task Remove(string endpoint)
+    {
+        await Subscriptions.RemoveAsync(endpoint);
+        _devices = await Subscriptions.ListAsync();
+    }
+
+    private async Task Save()
+    {
+        if (_prefs is not null)
+        {
+            await Preferences.SaveAsync(_prefs);
+            _saved = true;
+        }
+    }
+}

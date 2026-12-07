@@ -1,0 +1,44 @@
+@page "/settings"
+@using CarpeDiem.Web.Components.Settings
+
+<PageTitle>Settings · Carpe Diem</PageTitle>
+
+<header class="page-head">
+    <div>
+        <p class="eyebrow">Make it yours</p>
+        <h1>Settings</h1>
+    </div>
+</header>
+
+<nav class="pills settings-pills" aria-label="Settings sections">
+    @foreach (var (key, label, icon) in Sections)
+    {
+        <a class="pill @(Current == key ? "active" : null)" href="@($"settings?section={key}")"><Icon Name="@icon" Size="15" /> @label</a>
+    }
+</nav>
+
+@switch (Current)
+{
+    case "notifications": <NotificationSettings />; break;
+    case "focus": <FocusSettings />; break;
+    case "calendar": <CalendarSettings />; break;
+    case "sharing": <SharingSettings />; break;
+    case "import": <ImportSettings />; break;
+    default: <AccountSettings />; break;
+}
+
+@code {
+    private static readonly (string Key, string Label, string Icon)[] Sections =
+    [
+        ("account", "Account", "user"),
+        ("notifications", "Notifications", "bell"),
+        ("focus", "Focus & blocking", "shield"),
+        ("calendar", "Calendar", "calendar"),
+        ("sharing", "Sharing", "share"),
+        ("import", "Import", "download"),
+    ];
+
+    [SupplyParameterFromQuery] public string? Section { get; set; }
+
+    private string Current => Sections.Any(s => s.Key == Section) ? Section! : "account";
+}

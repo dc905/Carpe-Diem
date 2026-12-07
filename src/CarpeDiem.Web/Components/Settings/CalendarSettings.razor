@@ -1,0 +1,99 @@
+@inject IPreferencesService Preferences
+@inject ExternalCalendar Calendar
+@inject IClock Clock
+@inject NavigationManager Nav
+
+@if (_prefs is not null)
+{
+    <section class="card">
+        <div class="card-head"><h2>See your classes and shifts here</h2></div>
+        <p class="card-text">
+            Paste your calendar's private iCal link and its events show up on Today and Upcoming.
+            In Google Calendar: <em>Settings → your calendar → Integrate calendar → Secret address in iCal format</em>.
+            In Apple Calendar (iCloud): share the calendar publicly and copy the <code>webcal://</code> link.
+        </p>
+        <div class="field-grid">
+            <label class="span-2">
+                <span>Calendar link</span>
+                <input @bind="_prefs.ExternalCalendarUrl" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
+            </label>
+        </div>
+        <div class="card-actions">
+            @if (_message is not null)
+            {
+                <span class="@(_error ? "error" : "muted")">@_message</span>
+            }
+            <button class="btn primary" @onclick="Save" disabled="@_busy">Save and check</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head"><h2>Put your tasks in your calendar</h2></div>
+        <p class="card-text">
+            Subscribe to this private link in Google Calendar (<em>Other calendars → + → From URL</em>), Apple Calendar or Outlook, and every dated task appears there.
+            Calendars refresh subscriptions on their own schedule (Google: every few hours).
+        </p>
+        @if (_prefs.CalendarFeedToken is { } token)
+        {
+            <code class="secret">@FeedUrl(token)</code>
+            <div class="card-actions start">
+                <a class="btn" href="@FeedUrl(token).Replace("https://", "webcal://").Replace("http://", "webcal://")" data-enhance="false"><Icon Name="calendar" Size="16" /> Open in Calendar app</a>
+                <button class="btn ghost" @onclick="Reset">Make a new link</button>
+            </div>
+            <p class="card-text small">Anyone with this link can see your task titles and dates. Make a new link to cut off the old one.</p>
+        }
+        else
+        {
+            <div class="card-actions start">
+                <button class="btn primary" @onclick="Reset"><Icon Name="link" Size="16" /> Create my calendar link</button>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private UserPreferences? _prefs;
+    private string? _message;
+    private bool _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => _prefs = await Preferences.GetAsync();
+
+    private string FeedUrl(string token) => $"{Nav.BaseUri}calendar/{token}.ics";
+
+    private async Task Save()
+    {
+        _busy = true;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_prefs!.ExternalCalendarUrl) && !ExternalCalendar.TryNormalize(_prefs.ExternalCalendarUrl, out _))
+            {
+                _error = true;
+                _message = "Use an https:// or webcal:// link.";
+                return;
+            }
+
+            await Preferences.SaveAsync(_prefs);
+            if (string.IsNullOrWhiteSpace(_prefs.ExternalCalendarUrl))
+            {
+                _error = false;
+                _message = "Calendar removed.";
+                return;
+            }
+
+            var result = await Calendar.GetEventsAsync(_prefs.ExternalCalendarUrl, Clock.Today, Clock.Today.AddDays(13), Clock.TimeZone);
+            _error = result.Error is not null;
+            _message = result.Error ?? $"Connected: {Format.Plural(result.Events.Count, "event")} in the next two weeks.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Reset()
+    {
+        await Preferences.ResetCalendarTokenAsync();
+        _prefs = await Preferences.GetAsync();
+    }
+}

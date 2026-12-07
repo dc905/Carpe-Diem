@@ -1,0 +1,155 @@
+@inject IPreferencesService Preferences
+@inject IHabitService Habits
+@inject IApiTokenService Tokens
+@inject NavigationManager Nav
+
+@if (_prefs is not null)
+{
+    <section class="card">
+        <div class="card-head"><h2>iPhone: block apps during focus</h2></div>
+        <p class="card-text">
+            Carpe Diem can't block apps by itself (only Apple's own apps can), but it can switch on a <strong>Focus mode</strong> that does.
+            Set it up once:
+        </p>
+        <ol class="steps">
+            <li>In <strong>Settings → Focus</strong>, create a Focus called “Deep Work” and under <em>Apps</em> allow only what you need.</li>
+            <li>In the <strong>Shortcuts</strong> app, make a shortcut named <code>Focus On</code> with the action <em>Set Focus → Deep Work → Turn On</em>, and one named <code>Focus Off</code> that turns it off.</li>
+            <li>Type those names below. Starting a session in Carpe Diem will run them.</li>
+        </ol>
+        <div class="field-grid">
+            <label>
+                <span>Shortcut when a session starts</span>
+                <input @bind="_prefs.FocusStartShortcut" placeholder="Focus On" maxlength="100" />
+            </label>
+            <label>
+                <span>Shortcut when it ends</span>
+                <input @bind="_prefs.FocusEndShortcut" placeholder="Focus Off" maxlength="100" />
+            </label>
+        </div>
+        <div class="card-actions">
+            @if (_saved)
+            {
+                <span class="muted">Saved</span>
+            }
+            <button class="btn primary" @onclick="Save">Save</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head"><h2>Computer: block distracting sites</h2></div>
+        <p class="card-text">
+            The Carpe Diem browser extension (Chrome, Edge, Brave, Arc) blocks these sites <strong>during focus sessions</strong>,
+            and, if you pick habits below, <strong>until those habits are done for the day</strong>.
+        </p>
+        <div class="field-grid">
+            <label class="span-2">
+                <span>Sites to block (one per line)</span>
+                <textarea rows="5" @bind="SitesText"></textarea>
+            </label>
+        </div>
+        <h3 class="sub-heading">Unlock only after these habits are done</h3>
+        <div class="check-list">
+            @foreach (var habit in _habits)
+            {
+                var on = _prefs.UnlockHabitIds.Contains(habit.Id);
+                <label class="check-row">
+                    <input type="checkbox" checked="@on" @onchange="e => Toggle(habit.Id, (bool)e.Value!)" />
+                    <span>@habit.Icon @habit.Name</span>
+                </label>
+            }
+            @if (_habits.Count == 0)
+            {
+                <p class="muted">Create a habit first.</p>
+            }
+        </div>
+        <div class="card-actions">
+            @if (_saved)
+            {
+                <span class="muted">Saved</span>
+            }
+            <button class="btn primary" @onclick="Save">Save</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-head"><h2>Install the extension</h2></div>
+        <ol class="steps">
+            <li><a href="extension.zip" download data-enhance="false"><strong>Download the extension</strong></a> and unzip it.</li>
+            <li>Open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and choose the unzipped folder.</li>
+            <li>Create a key below, then paste it and this address into the extension's settings: <code>@Nav.BaseUri.TrimEnd('/')</code></li>
+        </ol>
+        <div class="card-actions start">
+            <input class="inline-input" @bind="_tokenName" placeholder="Key name, e.g. Laptop Chrome" maxlength="80" />
+            <button class="btn" @onclick="CreateToken"><Icon Name="plus" Size="16" /> Create key</button>
+        </div>
+        @if (_newSecret is not null)
+        {
+            <div class="secret-box">
+                <p><strong>Copy this key now.</strong> It won't be shown again.</p>
+                <code class="secret">@_newSecret</code>
+            </div>
+        }
+        <div class="rows">
+            @foreach (var token in _tokens)
+            {
+                <div class="link-row">
+                    <span class="link-row-icon"><Icon Name="link" Size="16" /></span>
+                    <span class="link-row-text">@token.Name <span class="muted">· @token.Prefix… · @(token.LastUsedAt is { } used ? $"used {Format.Short(DateOnly.FromDateTime(used))}" : "never used")</span></span>
+                    <button class="icon-btn" @onclick="() => Revoke(token.Id)" aria-label="Revoke @token.Name"><Icon Name="trash" Size="16" /></button>
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private UserPreferences? _prefs;
+    private IReadOnlyList<Habit> _habits = [];
+    private IReadOnlyList<ApiToken> _tokens = [];
+    private string _tokenName = string.Empty;
+    private string? _newSecret;
+    private bool _saved;
+
+    private string SitesText
+    {
+        get => string.Join("\n", _prefs?.BlockedSites ?? []);
+        set => _prefs!.BlockedSites = value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _prefs = await Preferences.GetAsync();
+        _habits = await Habits.GetHabitsAsync();
+        _tokens = await Tokens.ListAsync();
+    }
+
+    private void Toggle(Guid id, bool on)
+    {
+        _prefs!.UnlockHabitIds.Remove(id);
+        if (on)
+        {
+            _prefs.UnlockHabitIds.Add(id);
+        }
+    }
+
+    private async Task Save()
+    {
+        await Preferences.SaveAsync(_prefs!);
+        _prefs = await Preferences.GetAsync();
+        _saved = true;
+    }
+
+    private async Task CreateToken()
+    {
+        var (_, secret) = await Tokens.CreateAsync(_tokenName);
+        _newSecret = secret;
+        _tokenName = string.Empty;
+        _tokens = await Tokens.ListAsync();
+    }
+
+    private async Task Revoke(Guid id)
+    {
+        await Tokens.RevokeAsync(id);
+        _tokens = await Tokens.ListAsync();
+    }
+}

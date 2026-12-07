@@ -1,0 +1,43 @@
+@inject TodoistImporter Importer
+
+<section class="card">
+    <div class="card-head"><h2>Import from Todoist</h2></div>
+    <p class="card-text">
+        Bring over your active Todoist projects and tasks, with priorities, due dates, repeats, labels and sub-tasks.
+        Find your token in Todoist under <em>Settings → Integrations → Developer → API token</em>.
+        It's used once for the import and never saved.
+    </p>
+    <div class="card-actions start">
+        <input class="inline-input wide" type="password" @bind="_token" placeholder="Todoist API token" autocomplete="off" />
+        <button class="btn primary" @onclick="Import" disabled="@_busy">@(_busy ? "Importing…" : "Import")</button>
+    </div>
+    @if (_result is { } r)
+    {
+        <p class="@(r.Error is null ? "muted" : "error")">
+            @(r.Error ?? $"Done: {Format.Plural(r.Tasks, "task")} imported and {Format.Plural(r.Projects, "new project")} created.")
+        </p>
+    }
+</section>
+
+@code {
+    private string _token = string.Empty;
+    private bool _busy;
+    private TodoistImporter.Outcome? _result;
+
+    private async Task Import()
+    {
+        _busy = true;
+        try
+        {
+            _result = await Importer.ImportAsync(_token);
+            if (_result.Error is null)
+            {
+                _token = string.Empty;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -1,0 +1,86 @@
+@inject IPreferencesService Preferences
+@inject IHabitService Habits
+@inject NavigationManager Nav
+
+@if (_prefs is not null)
+{
+    <section class="card">
+        <div class="card-head"><h2>Accountability partner</h2></div>
+        <p class="card-text">
+            Share a private page with a friend that shows the streaks of the habits you pick, and nothing else.
+            They'll see when a streak breaks, which is the point.
+        </p>
+        @if (_prefs.ShareToken is { } token)
+        {
+            <code class="secret">@ShareUrl(token)</code>
+            <div class="card-actions start">
+                <a class="btn" href="@ShareUrl(token)" target="_blank" rel="noopener"><Icon Name="share" Size="16" /> Open the page</a>
+                <button class="btn ghost" @onclick="() => SetSharing(true)">Make a new link</button>
+                <button class="btn ghost danger" @onclick="() => SetSharing(false)">Stop sharing</button>
+            </div>
+        }
+        else
+        {
+            <div class="card-actions start">
+                <button class="btn primary" @onclick="() => SetSharing(true)"><Icon Name="share" Size="16" /> Create a share link</button>
+            </div>
+        }
+
+        <h3 class="sub-heading">Habits on the page</h3>
+        <div class="check-list">
+            @foreach (var habit in _habits)
+            {
+                var on = _prefs.SharedHabitIds.Contains(habit.Id);
+                <label class="check-row">
+                    <input type="checkbox" checked="@on" @onchange="e => Toggle(habit.Id, (bool)e.Value!)" />
+                    <span>@habit.Icon @habit.Name</span>
+                </label>
+            }
+        </div>
+        <div class="card-actions">
+            @if (_saved)
+            {
+                <span class="muted">Saved</span>
+            }
+            <button class="btn primary" @onclick="Save">Save</button>
+        </div>
+    </section>
+}
+
+@code {
+    private UserPreferences? _prefs;
+    private IReadOnlyList<Habit> _habits = [];
+    private bool _saved;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _prefs = await Preferences.GetAsync();
+        _habits = await Habits.GetHabitsAsync();
+    }
+
+    private string ShareUrl(string token) => $"{Nav.BaseUri}share/{token}";
+
+    private void Toggle(Guid id, bool on)
+    {
+        _prefs!.SharedHabitIds.Remove(id);
+        if (on)
+        {
+            _prefs.SharedHabitIds.Add(id);
+        }
+
+        _saved = false;
+    }
+
+    private async Task Save()
+    {
+        await Preferences.SaveAsync(_prefs!);
+        _saved = true;
+    }
+
+    private async Task SetSharing(bool enabled)
+    {
+        await Preferences.SaveAsync(_prefs!);
+        await Preferences.SetSharingAsync(enabled);
+        _prefs = await Preferences.GetAsync();
+    }
+}
