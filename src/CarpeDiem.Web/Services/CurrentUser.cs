@@ -42,7 +42,24 @@ public sealed class AppClaimsFactory(
 /// Reads the signed-in user from the HTTP request (pages rendered on the server) or from the
 /// live Blazor connection (interactive pages).
 /// </summary>
-public sealed class CurrentUser(AuthenticationStateProvider authState, IHttpContextAccessor http) : ICurrentUser
+/// <summary>
+/// Set inside a scope to act for a specific account without a sign-in (calendar feed, share page,
+/// reminder job). Everything else in the scope then sees that user, through the normal services.
+/// </summary>
+public sealed class UserContextOverride
+{
+    public AccountRef? Account { get; set; }
+
+    /// <summary>Runs <paramref name="work"/> in a fresh scope acting as <paramref name="account"/>.</summary>
+    public static async Task<T> RunAsAsync<T>(IServiceScopeFactory scopes, AccountRef account, Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<UserContextOverride>().Account = account;
+        return await work(scope.ServiceProvider);
+    }
+}
+
+public sealed class CurrentUser(AuthenticationStateProvider authState, IHttpContextAccessor http, UserContextOverride userOverride) : ICurrentUser
 {
     private static readonly ClaimsPrincipal Anonymous = new(new ClaimsIdentity());
 
@@ -68,15 +85,19 @@ public sealed class CurrentUser(AuthenticationStateProvider authState, IHttpCont
         }
     }
 
-    public bool IsSignedIn => Principal.Identity?.IsAuthenticated == true;
+    public bool IsSignedIn => userOverride.Account is not null || Principal.Identity?.IsAuthenticated == true;
 
     public string UserId =>
-        Principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new InvalidOperationException("Nobody is signed in.");
+        userOverride.Account?.UserId
+        ?? Principal.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? throw new InvalidOperationException("Nobody is signed in.");
 
     public string? TimeZoneId =>
-        Principal.FindFirstValue(AppClaims.TimeZone) ?? http.HttpContext?.Request.Cookies[AppClaims.TimeZoneCookie];
+        userOverride.Account is { } account
+            ? account.TimeZone
+            : Principal.FindFirstValue(AppClaims.TimeZone) ?? http.HttpContext?.Request.Cookies[AppClaims.TimeZoneCookie];
 
-    public string? DisplayName => Principal.FindFirstValue(AppClaims.DisplayName);
+    public string? DisplayName => userOverride.Account?.DisplayName ?? Principal.FindFirstValue(AppClaims.DisplayName);
 
     public string? Email => Principal.FindFirstValue(ClaimTypes.Email) ?? Principal.FindFirstValue(ClaimTypes.Name);
 }

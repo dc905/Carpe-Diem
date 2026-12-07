@@ -32,6 +32,14 @@ public static class Format
     public static string DueClass(DateOnly date, DateOnly today) =>
         date < today ? "overdue" : date == today ? "today" : date.DayNumber - today.DayNumber < 7 ? "soon" : string.Empty;
 
+    /// <summary>"Read", "Read and Gym", "Read, Gym and Study".</summary>
+    public static string JoinNames(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => string.Empty,
+        1 => names[0],
+        _ => string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1],
+    };
+
     public static string Percent(double ratio) => $"{Math.Round(ratio * 100):0}%";
 
     public static string PriorityClass(Priority priority) => $"p{(int)priority}";
