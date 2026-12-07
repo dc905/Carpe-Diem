@@ -71,6 +71,10 @@
                     <span>Start date</span>
                     <input type="date" @bind="_draft.StartDate" />
                 </label>
+                <label>
+                    <span>Reminder (optional)</span>
+                    <input type="time" @bind="_draft.ReminderTime" @bind:format="HH:mm" />
+                </label>
                 <div class="schedule-preview">
                     <Icon Name="repeat" Size="14" /> @(BuildSchedule().Describe())
                 </div>

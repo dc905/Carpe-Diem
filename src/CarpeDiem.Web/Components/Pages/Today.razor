@@ -4,6 +4,8 @@
 @inject ITaskService Tasks
 @inject HabitEditorState HabitEditor
 @inject ICurrentUser User
+@inject IPreferencesService Preferences
+@inject ExternalCalendar Calendar
 
 <PageTitle>Today · Carpe Diem</PageTitle>
 
@@ -33,6 +35,24 @@
 }
 
 <QuickAdd AllowModeSwitch DefaultDue="Today" />
+
+@if (_hasCalendar)
+{
+    <section class="card">
+        <div class="card-head">
+            <h2>Schedule</h2>
+            @if (_calendarError is not null)
+            {
+                <span class="muted">@_calendarError</span>
+            }
+        </div>
+        @if (_events.Count == 0 && _calendarError is null)
+        {
+            <p class="empty-line">Nothing on your calendar today.</p>
+        }
+        <ScheduleList Events="_events" Now="Clock.Now" />
+    </section>
+}
 
 <section class="card">
     <div class="card-head">
@@ -80,8 +100,16 @@
     }
 </section>
 
+@if (Loaded)
+{
+    <JournalCard Date="Today" />
+}
+
 @code {
     private IReadOnlyList<HabitOverview> _habits = [];
+    private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _events = [];
+    private bool _hasCalendar;
+    private string? _calendarError;
     private IReadOnlyList<TodoTask> _today = [];
     private IReadOnlyList<TodoTask> _overdue = [];
     private int _habitsDue;
@@ -116,6 +144,15 @@
         _overdue = await Tasks.QueryAsync(new TaskQuery { DueTo = Today.AddDays(-1) });
         _today = await Tasks.QueryAsync(new TaskQuery { DueFrom = Today, DueTo = Today });
         _completedToday = (await Tasks.GetCompletionsAsync(Clock.StartOfDayUtc(Today))).Count;
+
+        var prefs = await Preferences.GetAsync();
+        _hasCalendar = !string.IsNullOrWhiteSpace(prefs.ExternalCalendarUrl);
+        if (_hasCalendar)
+        {
+            var result = await Calendar.GetEventsAsync(prefs.ExternalCalendarUrl, Today, Today, Clock.TimeZone);
+            _events = result.Events;
+            _calendarError = result.Error;
+        }
 
         _done = _habitsDone + _completedToday;
         _total = _habitsDue + _completedToday + _today.Count + _overdue.Count;

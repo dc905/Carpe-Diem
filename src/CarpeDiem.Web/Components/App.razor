@@ -34,7 +34,7 @@
 
     // Sign-in pages are plain server-rendered forms (they must set cookies); everything else is interactive.
     private IComponentRenderMode? PageRenderMode =>
-        HttpContext.Request.Path.StartsWithSegments("/account") ? null : InteractiveServer;
+        HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/share") ? null : InteractiveServer;
 
     private static string Assets(string path) => path + "?v=2";
 }

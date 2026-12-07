@@ -2,6 +2,7 @@
 @inherits LiveComponent
 @inject ITaskService Tasks
 @inject IHabitService Habits
+@inject IJournalService Journal
 @using CarpeDiem.Core.Rules
 
 <PageTitle>Stats · Carpe Diem</PageTitle>
@@ -11,6 +12,7 @@
         <p class="eyebrow">How you're doing</p>
         <h1>Stats</h1>
     </div>
+    <a class="btn primary" href="review"><Icon Name="sparkles" Size="16" /> Weekly review</a>
 </header>
 
 <div class="stat-grid">
@@ -105,6 +107,26 @@
     </section>
 }
 
+@if (_moodDays.Count > 0)
+{
+    <section class="card">
+        <div class="card-head">
+            <h2>Mood</h2>
+            <span class="muted">Last 30 days</span>
+        </div>
+        <div class="mood-strip" role="img" aria-label="Mood for each of the last 30 days">
+            @foreach (var (day, mood) in _moodDays)
+            {
+                <span class="mood-day" title="@Format.Short(day)">@(mood is { } m ? DailyEntry.MoodEmoji[m - 1] : "·")</span>
+            }
+        </div>
+        @if (_moodInsight is not null)
+        {
+            <p class="insight-line">@_moodInsight</p>
+        }
+    </section>
+}
+
 <section class="card">
     <div class="card-head">
         <h2>Tasks completed</h2>
@@ -178,10 +200,59 @@
         var entries = await Habits.GetAllEntriesAsync(insightStart, Today);
         _report = Insights.Build(habits, entries, insightStart, Today.AddDays(-1), start);
         _perfectDays = _report.PerfectDays;
+
+        // Mood: the last 30 days, and whether good days line up with doing your habits.
+        var journal = (await Journal.GetRangeAsync(start, Today)).ToDictionary(e => e.Date);
+        _moodDays = journal.Values.Any(e => e.Mood is not null)
+            ? Enumerable.Range(0, 30).Select(i => start.AddDays(i)).Select(d => (d, journal.GetValueOrDefault(d)?.Mood)).ToList()
+            : [];
+        _moodInsight = MoodInsight(habits, entries, journal);
     }
 
     private static readonly DayOfWeek[] WeekOrder =
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
 
     private InsightReport? _report;
+    private List<(DateOnly Day, int? Mood)> _moodDays = [];
+    private string? _moodInsight;
+
+    /// <summary>Compares the share of daily habits done on good-mood days vs. low-mood days.</summary>
+    private static string? MoodInsight(
+        IReadOnlyList<Habit> habits,
+        IReadOnlyDictionary<Guid, IReadOnlyDictionary<DateOnly, int>> entries,
+        IReadOnlyDictionary<DateOnly, DailyEntry> journal)
+    {
+        var dayBased = habits.Where(Insights.IsDayBased).ToList();
+        if (dayBased.Count == 0)
+        {
+            return null;
+        }
+
+        double? Rate(IEnumerable<DateOnly> days)
+        {
+            int scheduled = 0, done = 0;
+            foreach (var day in days)
+            {
+                foreach (var habit in dayBased.Where(h => h.Schedule.IsScheduled(day)))
+                {
+                    scheduled++;
+                    var target = habit.Recurrence.HasSpecificDays ? 1 : habit.TimesPerPeriod;
+                    done += (entries.GetValueOrDefault(habit.Id)?.GetValueOrDefault(day) ?? 0) >= target ? 1 : 0;
+                }
+            }
+
+            return scheduled == 0 ? null : (double)done / scheduled;
+        }
+
+        var good = journal.Values.Where(e => e.Mood >= 4).Select(e => e.Date).ToList();
+        var low = journal.Values.Where(e => e.Mood <= 2).Select(e => e.Date).ToList();
+        if (good.Count < 3 || low.Count < 2 || Rate(good) is not { } g || Rate(low) is not { } l)
+        {
+            return null;
+        }
+
+        return g >= l
+            ? $"On good days you finish {Format.Percent(g)} of your habits, versus {Format.Percent(l)} on rough ones."
+            : $"Interesting: you still finish {Format.Percent(l)} of habits on rough days ({Format.Percent(g)} on good ones). Habits are carrying you.";
+    }
 }

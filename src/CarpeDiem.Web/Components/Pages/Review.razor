@@ -1,0 +1,164 @@
+@page "/review"
+@inherits LiveComponent
+@using CarpeDiem.Core.Rules
+@inject IHabitService Habits
+@inject ITaskService Tasks
+@inject IFocusService Focus
+@inject IJournalService Journal
+@inject IWeeklyReviewStore Reviews
+@inject AiCoach Coach
+@inject ICurrentUser User
+
+<PageTitle>Weekly review · Carpe Diem</PageTitle>
+
+<a class="back-link" href="stats"><Icon Name="chevron-left" Size="16" /> Stats</a>
+
+<header class="page-head">
+    <div>
+        <p class="eyebrow">@Format.Short(_weekStart) – @Format.Short(_weekEnd)</p>
+        <h1>@(_thisWeek ? "This week so far" : "Last week")</h1>
+    </div>
+    <div class="tabs-inline" role="tablist">
+        <button role="tab" class="@(!_thisWeek ? "on" : null)" aria-selected="@(!_thisWeek)" @onclick="() => Switch(false)">Last week</button>
+        <button role="tab" class="@(_thisWeek ? "on" : null)" aria-selected="@_thisWeek" @onclick="() => Switch(true)">This week</button>
+    </div>
+</header>
+
+@if (_summary is { } s)
+{
+    <section class="summary">
+        <div class="summary-figure">
+            <span class="big-number">@Format.Percent(s.HabitRate)</span>
+            <span class="summary-label">of habits done</span>
+        </div>
+        <div class="summary-stats">
+            <div><strong>@s.TasksCompleted</strong><span>Tasks done</span></div>
+            <div><strong>@(s.FocusMinutes >= 60 ? $"{s.FocusMinutes / 60}h {s.FocusMinutes % 60}m" : $"{s.FocusMinutes}m")</strong><span>Focused</span></div>
+            <div><strong>@(s.MoodAverage is { } m ? DailyEntry.MoodEmoji[(int)Math.Round(m) - 1] : "–")</strong><span>Avg mood</span></div>
+        </div>
+        <div class="progress"><span style="width:@((s.HabitRate * 100).ToString("0", CultureInfo.InvariantCulture))%"></span></div>
+    </section>
+
+    <section class="card coach-card">
+        <div class="card-head">
+            <h2><Icon Name="sparkles" Size="18" /> Your coach</h2>
+            @if (Coach.IsConfigured)
+            {
+                <button class="card-link" @onclick="Generate" disabled="@_writing">@(_writing ? "Writing…" : _review is null ? "Write my review" : "Rewrite")</button>
+            }
+        </div>
+        @if (_review is not null)
+        {
+            <div class="coach-text">
+                @foreach (var paragraph in _review.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    <p class="@(paragraph.TrimStart().StartsWith('•') ? "bullet" : null)">@paragraph.Trim()</p>
+                }
+            </div>
+        }
+        else
+        {
+            <ul class="tips">
+                @foreach (var tip in s.Suggestions)
+                {
+                    <li>@tip</li>
+                }
+            </ul>
+            @if (!Coach.IsConfigured)
+            {
+                <p class="muted coach-hint">Add an Anthropic API key on the server (<code>AI__AnthropicApiKey</code>) and Claude will write you a personal review here each week.</p>
+            }
+            else if (_aiError)
+            {
+                <p class="error coach-hint">The AI review couldn't be written right now. The tips above still apply.</p>
+            }
+        }
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <h2>Habits</h2>
+            <span class="muted">Done / scheduled</span>
+        </div>
+        @if (s.Habits.Count == 0)
+        {
+            <p class="empty-line">No habits were scheduled this week.</p>
+        }
+        <div class="rate-list">
+            @foreach (var habit in s.Habits)
+            {
+                <a class="rate-row" href="@($"habits/{habit.Id}")" style="--habit:@(_colors.GetValueOrDefault(habit.Id, "#121212"))">
+                    <span class="rate-name">@habit.Icon @habit.Name</span>
+                    <span class="rate-track"><span class="rate-fill" style="width:@((habit.Rate * 100).ToString("0", CultureInfo.InvariantCulture))%; display:block"></span></span>
+                    <span class="rate-value">@habit.Done/@habit.Scheduled</span>
+                </a>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private bool _thisWeek;
+    private DateOnly _weekStart;
+    private DateOnly _weekEnd;
+    private WeeklySummary? _summary;
+    private string? _review;
+    private bool _writing;
+    private bool _aiError;
+    private Dictionary<Guid, string> _colors = [];
+
+    private Task Switch(bool thisWeek)
+    {
+        _thisWeek = thisWeek;
+        _review = null;
+        return LoadAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var currentWeek = Today.StartOfWeek();
+        _weekStart = _thisWeek ? currentWeek : currentWeek.AddDays(-7);
+        _weekEnd = _thisWeek ? Today : currentWeek.AddDays(-1);
+        var countUntil = _thisWeek ? Today.AddDays(-1) : _weekEnd; // today isn't over yet
+
+        var habits = await Habits.GetHabitsAsync();
+        _colors = habits.ToDictionary(h => h.Id, h => h.Color);
+        var entries = await Habits.GetAllEntriesAsync(_weekStart, _weekEnd);
+        var from = Clock.StartOfDayUtc(_weekStart);
+        var to = Clock.StartOfDayUtc(_weekEnd.AddDays(1));
+        var completions = (await Tasks.GetCompletionsAsync(from)).Count(c => c.CompletedAt < to);
+        var overdue = (await Tasks.QueryAsync(new TaskQuery { DueTo = Today.AddDays(-1) })).Count;
+        var focus = (await Focus.GetSinceAsync(from)).Where(f => f.StartedAt < to).ToList();
+        var journal = await Journal.GetRangeAsync(_weekStart, _weekEnd);
+
+        _summary = WeeklySummary.Build(_weekStart, countUntil < _weekStart ? _weekStart : countUntil, habits, entries, completions, overdue, focus, journal, Today);
+        _review ??= (await Reviews.GetAsync(_weekStart))?.Text;
+    }
+
+    private async Task Generate()
+    {
+        if (_summary is null)
+        {
+            return;
+        }
+
+        _writing = true;
+        _aiError = false;
+        try
+        {
+            var text = await Coach.WriteReviewAsync(_summary, (User as CurrentUser)?.DisplayName);
+            if (text is null)
+            {
+                _aiError = true;
+                return;
+            }
+
+            _review = text;
+            await Reviews.SaveAsync(_weekStart, text);
+        }
+        finally
+        {
+            _writing = false;
+        }
+    }
+}

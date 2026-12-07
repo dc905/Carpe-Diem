@@ -1,6 +1,8 @@
 @page "/upcoming"
 @inherits LiveComponent
 @inject ITaskService Tasks
+@inject IPreferencesService Preferences
+@inject ExternalCalendar Calendar
 
 <PageTitle>Upcoming · Carpe Diem</PageTitle>
 
@@ -25,15 +27,17 @@
 <section class="card">
     @foreach (var (date, tasks) in _days)
     {
-        <div class="day-group @(tasks.Count == 0 ? "free" : null)">
+        var events = _events.Where(e => e.Date == date).ToList();
+        <div class="day-group @(tasks.Count == 0 && events.Count == 0 ? "free" : null)">
             <div class="day-head">
                 <h2>@Format.Due(date, Today)</h2>
                 <span class="muted">@(date.DayNumber - Today.DayNumber is >= 2 and < 7 ? Format.Short(date) : date.ToString("ddd", CultureInfo.InvariantCulture))</span>
-                @if (tasks.Count == 0)
+                @if (tasks.Count == 0 && events.Count == 0)
                 {
                     <span class="muted free-label">Free</span>
                 }
             </div>
+            <ScheduleList Events="events" Now="Clock.Now" />
             <TaskList Items="tasks" Today="Today" ShowDate="false" />
         </div>
     }
@@ -53,6 +57,7 @@
     private IReadOnlyList<TodoTask> _overdue = [];
     private List<(DateOnly Date, IReadOnlyList<TodoTask> Tasks)> _days = [];
     private IReadOnlyList<TodoTask> _later = [];
+    private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _events = [];
 
     protected override async Task LoadAsync()
     {
@@ -66,6 +71,9 @@
         var window = dated.Where(t => t.DueDate >= Today && t.DueDate <= end)
             .GroupBy(t => t.DueDate!.Value)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<TodoTask>)g.ToList());
+
+        var prefs = await Preferences.GetAsync();
+        _events = (await Calendar.GetEventsAsync(prefs.ExternalCalendarUrl, Today, end, Clock.TimeZone)).Events;
 
         _days = Enumerable.Range(0, Days)
             .Select(i => Today.AddDays(i))

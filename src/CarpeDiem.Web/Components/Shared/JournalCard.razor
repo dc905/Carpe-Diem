@@ -1,0 +1,69 @@
+@inject IJournalService Journal
+
+@* One tap for the day's mood, one line for what happened. Saves as you go. *@
+<section class="card journal-card">
+    <div class="card-head">
+        <h2>How was today?</h2>
+        @if (_saved)
+        {
+            <span class="muted">Saved</span>
+        }
+    </div>
+    <div class="moods" role="radiogroup" aria-label="Mood">
+        @for (var i = 1; i <= 5; i++)
+        {
+            var mood = i;
+            <button class="mood @(_mood == mood ? "on" : null)" role="radio" aria-checked="@(_mood == mood)"
+                    aria-label="@DailyEntry.MoodNames[mood - 1]" title="@DailyEntry.MoodNames[mood - 1]" @onclick="() => SetMood(mood)">
+                <span>@DailyEntry.MoodEmoji[mood - 1]</span>
+            </button>
+        }
+    </div>
+    <input class="journal-note" placeholder="One line about today (optional)" maxlength="2000"
+           @bind="Note" @bind:event="onchange" aria-label="Note about today" />
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly Date { get; set; }
+
+    private int? _mood;
+    private string _note = string.Empty;
+    private bool _saved;
+    private DateOnly _loaded;
+
+    private string Note
+    {
+        get => _note;
+        set
+        {
+            _note = value;
+            _ = SaveAsync();
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loaded == Date)
+        {
+            return;
+        }
+
+        var entry = await Journal.GetAsync(Date);
+        _mood = entry?.Mood;
+        _note = entry?.Note ?? string.Empty;
+        _loaded = Date;
+    }
+
+    private Task SetMood(int mood)
+    {
+        _mood = _mood == mood ? null : mood;
+        return SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        await Journal.SaveAsync(Date, _mood, _note);
+        _saved = true;
+        await InvokeAsync(StateHasChanged);
+    }
+}

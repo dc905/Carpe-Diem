@@ -1,0 +1,224 @@
+@page "/focus"
+@inherits LiveComponent
+@implements IAsyncDisposable
+@inject IFocusService FocusService
+@inject IHabitService Habits
+@inject IPreferencesService Preferences
+@inject IJSRuntime JS
+
+<PageTitle>@(_active is null ? "Focus" : $"{Remaining:mm\\:ss} · {_active.Label}") · Carpe Diem</PageTitle>
+
+<header class="page-head">
+    <div>
+        <p class="eyebrow">Deep work, no distractions</p>
+        <h1>Focus</h1>
+    </div>
+</header>
+
+@if (_active is { } session)
+{
+    <section class="card focus-card">
+        <div class="focus-ring">
+            <ProgressRing Progress="@Progress" Size="240" Color="var(--accent)" />
+            <div class="focus-center">
+                <span class="focus-time">@Remaining.ToString(Remaining.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss")</span>
+                <span class="focus-label">@session.Label</span>
+                @if (_linkedHabit is not null)
+                {
+                    <span class="focus-habit">@_linkedHabit.Icon Checks in @_linkedHabit.Name</span>
+                }
+            </div>
+        </div>
+        <p class="muted center">Ends at @Format.Time(TimeOnly.FromDateTime(Clock.ToLocal(session.PlannedEnd)))</p>
+        <div class="card-actions center-actions">
+            <button class="btn" @onclick="() => Stop(false)" disabled="@_busy">Give up</button>
+            <button class="btn primary" @onclick="() => Stop(true)" disabled="@_busy"><Icon Name="check" Size="16" /> Done early</button>
+        </div>
+    </section>
+}
+else
+{
+    <section class="card focus-setup">
+        <div class="field-grid">
+            <label class="span-2">
+                <span>What are you working on?</span>
+                <input @bind="_label" placeholder="e.g. SOEN 363 assignment" maxlength="120" />
+            </label>
+        </div>
+        <div class="presets" role="group" aria-label="Length">
+            @foreach (var minutes in new[] { 15, 25, 50, 90 })
+            {
+                <button class="preset @(_minutes == minutes ? "on" : null)" @onclick="() => _minutes = minutes">
+                    <strong>@minutes</strong><span>min</span>
+                </button>
+            }
+        </div>
+        <div class="field-grid">
+            <label>
+                <span>Custom length (minutes)</span>
+                <input type="number" min="1" max="600" @bind="_minutes" />
+            </label>
+            <label>
+                <span>Counts as a check-in for</span>
+                <select @bind="_habitValue">
+                    <option value="">No habit</option>
+                    @foreach (var habit in _habits)
+                    {
+                        <option value="@habit.Id">@habit.Icon @habit.Name</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <div class="card-actions">
+            @if (_prefs?.FocusStartShortcut is { } shortcut)
+            {
+                <span class="muted">Runs “@shortcut” on iPhone</span>
+            }
+            <button class="btn primary big" @onclick="Start" disabled="@_busy"><Icon Name="timer" Size="18" /> Start @(_minutes)-minute focus</button>
+        </div>
+    </section>
+}
+
+<section class="card">
+    <div class="card-head">
+        <h2>Today</h2>
+        <span class="muted">@FormatMinutes(_todayMinutes) focused · @FormatMinutes(_weekMinutes) this week</span>
+    </div>
+    @if (_history.Count == 0)
+    {
+        <p class="empty-line">No sessions yet today. Pick a task and start one.</p>
+    }
+    <div class="rows">
+        @foreach (var item in _history)
+        {
+            <div class="link-row">
+                <span class="link-row-icon">@(item.Completed ? "✅" : item.EndedAt is null ? "⏳" : "⏹️")</span>
+                <span class="link-row-text">@item.Label</span>
+                <span class="muted">@Format.Time(TimeOnly.FromDateTime(Clock.ToLocal(item.StartedAt))) · @FormatMinutes(item.Minutes(Clock.UtcNow))</span>
+            </div>
+        }
+    </div>
+</section>
+
+<p class="muted center">Want apps blocked too? Set up an iPhone Shortcut or the browser extension in <a href="settings?section=focus">Settings → Focus &amp; blocking</a>.</p>
+
+@code {
+    private FocusSession? _active;
+    private Habit? _linkedHabit;
+    private IReadOnlyList<Habit> _habits = [];
+    private IReadOnlyList<FocusSession> _history = [];
+    private UserPreferences? _prefs;
+    private string _label = string.Empty;
+    private int _minutes = 25;
+    private string _habitValue = string.Empty;
+    private double _todayMinutes;
+    private double _weekMinutes;
+    private bool _busy;
+    private Timer? _timer;
+
+    private TimeSpan Remaining => _active is null ? TimeSpan.Zero : TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((_active.PlannedEnd - Clock.UtcNow).TotalSeconds)));
+
+    private double Progress => _active is null ? 0 : 1 - Remaining.TotalMinutes / _active.PlannedMinutes;
+
+    protected override async Task LoadAsync()
+    {
+        _active = await FocusService.GetActiveAsync();
+        _habits = await Habits.GetHabitsAsync();
+        _prefs = await Preferences.GetAsync();
+        _linkedHabit = _active?.HabitId is { } id ? _habits.FirstOrDefault(h => h.Id == id) : null;
+
+        var weekStart = Clock.StartOfDayUtc(Today.StartOfWeek());
+        var week = await FocusService.GetSinceAsync(weekStart);
+        var todayStart = Clock.StartOfDayUtc(Today);
+        _history = week.Where(s => s.StartedAt >= todayStart).ToList();
+        _todayMinutes = _history.Sum(s => s.Minutes(Clock.UtcNow));
+        _weekMinutes = week.Sum(s => s.Minutes(Clock.UtcNow));
+
+        if (_active is not null && _timer is null)
+        {
+            _timer = new Timer(_ => InvokeAsync(TickAsync), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        }
+        else if (_active is null && _timer is not null)
+        {
+            await _timer.DisposeAsync();
+            _timer = null;
+        }
+    }
+
+    private async Task TickAsync()
+    {
+        if (_active is not null && Remaining <= TimeSpan.Zero && !_busy)
+        {
+            await Stop(true);
+            await JS.InvokeVoidAsync("carpe.notifyLocal", "Focus session done 🎉", "Take a short break.");
+            return;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task Start()
+    {
+        _busy = true;
+        try
+        {
+            var habitId = Guid.TryParse(_habitValue, out var id) ? id : (Guid?)null;
+            await FocusService.StartAsync(string.IsNullOrWhiteSpace(_label) ? "Focus" : _label, Math.Clamp(_minutes, 1, 600), habitId);
+            await LoadAsync();
+
+            // Don't wait on the permission prompt: the timer should show right away.
+            _ = AskPermissionAsync();
+            if (_prefs?.FocusStartShortcut is { } shortcut)
+            {
+                await JS.InvokeVoidAsync("carpe.runShortcut", shortcut);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Stop(bool completed)
+    {
+        _busy = true;
+        try
+        {
+            await FocusService.FinishAsync(completed);
+            await LoadAsync();
+            if (_prefs?.FocusEndShortcut is { } shortcut)
+            {
+                await JS.InvokeVoidAsync("carpe.runShortcut", shortcut);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task AskPermissionAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("carpe.askNotificationPermission");
+        }
+        catch (Exception)
+        {
+            // The browser closed or doesn't support notifications; the in-app timer still works.
+        }
+    }
+
+    private static string FormatMinutes(double minutes) =>
+        minutes >= 60 ? $"{(int)(minutes / 60)} h {(int)(minutes % 60)} min" : $"{(int)Math.Round(minutes)} min";
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_timer is not null)
+        {
+            await _timer.DisposeAsync();
+        }
+
+        Dispose();
+    }
+}
