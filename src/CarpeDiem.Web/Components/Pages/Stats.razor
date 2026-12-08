@@ -98,7 +98,7 @@
             }
             @foreach (var item in report.Habits)
             {
-                <a class="weekday-name" href="@($"habits/{item.Habit.Id}")">@item.Habit.Icon @item.Habit.Name</a>
+                <a class="weekday-name" href="@($"habits/{item.Habit.Id}")"><HabitIcon Value="@item.Habit.Icon" Size="16" /> @item.Habit.Name</a>
                 @foreach (var day in WeekOrder)
                 {
                     var tally = item.ByWeekday.GetValueOrDefault(day);
@@ -159,7 +159,7 @@
         @foreach (var (habit, summary) in _habits)
         {
             <a class="rate-row" href="@($"habits/{habit.Id}")" style="--habit:@habit.Color">
-                <span class="rate-name">@habit.Icon @habit.Name</span>
+                <span class="rate-name"><HabitIcon Value="@habit.Icon" Size="16" /> @habit.Name</span>
                 <span class="rate-track"><span class="rate-fill" style="width:@((summary.CompletionRate * 100).ToString("0.#", CultureInfo.InvariantCulture))%; display:block"></span></span>
                 <span class="rate-value">@Format.Percent(summary.CompletionRate)</span>
             </a>

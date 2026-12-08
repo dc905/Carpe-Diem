@@ -25,7 +25,7 @@
                 <span class="focus-label">@session.Label</span>
                 @if (_linkedHabit is not null)
                 {
-                    <span class="focus-habit">@_linkedHabit.Icon Checks in @_linkedHabit.Name</span>
+                    <span class="focus-habit"><HabitIcon Value="@_linkedHabit.Icon" Size="16" /> Checks in @_linkedHabit.Name</span>
                 }
             </div>
         </div>
@@ -64,7 +64,7 @@ else
                     <option value="">No habit</option>
                     @foreach (var habit in _habits)
                     {
-                        <option value="@habit.Id">@habit.Icon @habit.Name</option>
+                        <option value="@habit.Id">@HabitIcons.AsText(habit.Icon) @habit.Name</option>
                     }
                 </select>
             </label>

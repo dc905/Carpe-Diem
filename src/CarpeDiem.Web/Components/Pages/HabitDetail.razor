@@ -25,11 +25,11 @@ else
 
     <header class="page-head" style="--habit:@habit.Color">
         <div class="habit-title">
-            <span class="habit-badge">@habit.Icon</span>
+            <span class="habit-badge"><HabitIcon Value="@habit.Icon" Size="30" /></span>
             <div>
                 <h1>@habit.Name</h1>
                 <p class="page-sub">
-                    @habit.Schedule.Describe() · since @Format.Short(habit.StartDate)@(habit.StartDate.Year != Today.Year ? $", {habit.StartDate.Year}" : "")
+                    @HabitUnits.Describe(habit) · since @Format.Short(habit.StartDate)@(habit.StartDate.Year != Today.Year ? $", {habit.StartDate.Year}" : "")
                     @if (habit.IsArchived)
                     {
                         <span class="tag">Archived</span>

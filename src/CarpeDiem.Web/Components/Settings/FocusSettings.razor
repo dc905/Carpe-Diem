@@ -53,7 +53,7 @@
                 var on = _prefs.UnlockHabitIds.Contains(habit.Id);
                 <label class="check-row">
                     <input type="checkbox" checked="@on" @onchange="e => Toggle(habit.Id, (bool)e.Value!)" />
-                    <span>@habit.Icon @habit.Name</span>
+                    <span><HabitIcon Value="@habit.Icon" Size="18" /> @habit.Name</span>
                 </label>
             }
             @if (_habits.Count == 0)

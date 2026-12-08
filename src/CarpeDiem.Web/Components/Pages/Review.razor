@@ -88,7 +88,7 @@
             @foreach (var habit in s.Habits)
             {
                 <a class="rate-row" href="@($"habits/{habit.Id}")" style="--habit:@(_colors.GetValueOrDefault(habit.Id, "#121212"))">
-                    <span class="rate-name">@habit.Icon @habit.Name</span>
+                    <span class="rate-name"><HabitIcon Value="@habit.Icon" Size="16" /> @habit.Name</span>
                     <span class="rate-track"><span class="rate-fill" style="width:@((habit.Rate * 100).ToString("0", CultureInfo.InvariantCulture))%; display:block"></span></span>
                     <span class="rate-value">@habit.Done/@habit.Scheduled</span>
                 </a>

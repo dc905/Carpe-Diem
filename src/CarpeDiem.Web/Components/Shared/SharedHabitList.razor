@@ -3,7 +3,7 @@
     @foreach (var row in Profile.Habits)
     {
         <div class="share-row" style="--habit:@row.Habit.Color">
-            <span class="share-icon">@row.Habit.Icon</span>
+            <span class="share-icon"><HabitIcon Value="@row.Habit.Icon" Size="22" /></span>
             <div class="share-main">
                 <strong>@row.Habit.Name</strong>
                 <span class="muted">Best @row.Habit.BestStreak · @(row.Status.IsComplete ? "done today ✓" : row.Status.IsDueToday ? "not done yet today" : "not due today")</span>

@@ -40,7 +40,8 @@ public static class ApiEndpoints
         {
             try
             {
-                await habits.AddCheckInsAsync(id, clock.Today, 1);
+                var habit = await habits.GetAsync(id) ?? throw new KeyNotFoundException();
+                await habits.AddCheckInsAsync(id, clock.Today, HabitUnits.TapAmount(habit));
                 return Results.NoContent();
             }
             catch (KeyNotFoundException)
@@ -115,14 +116,17 @@ public static class ApiEndpoints
             var before = (await habits.GetOverviewAsync(clock.Today)).First(o => o.Habit.Id == habit.Id).Status;
             if (before.IsComplete)
             {
-                return Results.Ok(new { message = $"{habit.Icon} {habit.Name} is already done for {(before.Target > 1 || !before.IsDueToday ? "this period" : "today")}. {(before.Streak > 1 ? $"{before.Streak} in a row 🔥" : string.Empty)}".Trim() });
+                return Results.Ok(new { message = $"{HabitIcons.AsText(habit.Icon)} {habit.Name} is already done for {(before.Target > 1 || !before.IsDueToday ? "this period" : "today")}. {(before.Streak > 1 ? $"{before.Streak} in a row 🔥" : string.Empty)}".Trim() });
             }
 
-            await habits.AddCheckInsAsync(habit.Id, clock.Today, 1);
+            await habits.AddCheckInsAsync(habit.Id, clock.Today, HabitUnits.TapAmount(habit));
             var status = (await habits.GetOverviewAsync(clock.Today)).First(o => o.Habit.Id == habit.Id).Status;
-            var progress = status.Target > 1 && !status.IsComplete ? $" {status.Done} of {status.Target} done." : string.Empty;
+            var unit = HabitUnits.Of(habit);
+            var progress = status.Target > 1 && !status.IsComplete
+                ? unit.Key is null ? $" {status.Done} of {status.Target} done." : $" {HabitUnits.Format(status.Done, unit, false)} of {HabitUnits.Format(status.Target, unit)}."
+                : string.Empty;
             var streak = status.Streak > 1 ? $" {status.Streak} in a row 🔥" : string.Empty;
-            return Results.Ok(new { message = $"{habit.Icon} {habit.Name} checked in.{progress}{streak}".Trim() });
+            return Results.Ok(new { message = $"{HabitIcons.AsText(habit.Icon)} {habit.Name} {(unit.Key is null ? "checked in" : "+" + HabitUnits.Format(HabitUnits.TapAmount(habit), unit))}.{progress}{streak}".Trim() });
         });
 
         // Siri: "what's left today?"
@@ -152,7 +156,7 @@ public static class ApiEndpoints
             {
                 id = o.Habit.Id,
                 name = o.Habit.Name,
-                icon = o.Habit.Icon,
+                icon = HabitIcons.AsText(o.Habit.Icon),
                 done = o.Status.IsComplete,
                 due = o.Status.IsDueToday,
                 streak = o.Status.Streak,
@@ -215,7 +219,7 @@ public static class ApiEndpoints
             {
                 id = o.Habit.Id,
                 name = o.Habit.Name,
-                icon = o.Habit.Icon,
+                icon = HabitIcons.AsText(o.Habit.Icon),
                 done = o.Status.IsComplete || o.Status.Skipped || !o.Status.IsDueToday,
             })
             .ToList();

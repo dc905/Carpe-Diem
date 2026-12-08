@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Rules;
 using CarpeDiem.Data;
@@ -7,7 +8,7 @@ using CarpeDiem.Data;
 namespace CarpeDiem.Web.Services;
 
 /// <summary>
-/// Every 15 minutes: checks in habits linked to GitHub on the days their owner pushed code.
+/// Every 15 minutes: checks in habits linked to GitHub, Chess.com or LeetCode on the days their owner was active there.
 /// Each habit is checked in at most once per day, so clearing an automatic check-in by hand sticks.
 /// </summary>
 public sealed class AutoCheckInWorker(
@@ -44,9 +45,10 @@ public sealed class AutoCheckInWorker(
     public async Task RunOnceAsync(CancellationToken cancellationToken)
     {
         var habits = await lookup.AutoCheckInHabitsAsync();
-        foreach (var group in habits.GroupBy(h => AutoCheckIn.GitHubUserOf(h.Source), StringComparer.OrdinalIgnoreCase))
+        foreach (var group in habits.GroupBy(h => h.Source, StringComparer.OrdinalIgnoreCase))
         {
-            if (group.Key is not { } user || await FetchAsync(user, cancellationToken) is not { } json)
+            if (AutoCheckIn.ProviderOf(group.Key) is not { } provider || AutoCheckIn.UserOf(group.Key) is not { } user ||
+                await ActivityAsync(provider.Key, user, cancellationToken) is not { } activeDays)
             {
                 continue;
             }
@@ -56,7 +58,7 @@ public sealed class AutoCheckInWorker(
                 await UserContextOverride.RunAsAsync(scopes, habit.Account, async services =>
                 {
                     var clock = services.GetRequiredService<IClock>();
-                    var active = AutoCheckIn.GitHubActiveDays(json, clock.TimeZone);
+                    var active = activeDays(clock.TimeZone);
                     var service = services.GetRequiredService<IHabitService>();
                     if (await service.GetAsync(habit.HabitId) is not { } h)
                     {
@@ -77,8 +79,8 @@ public sealed class AutoCheckInWorker(
                             continue;
                         }
 
-                        await service.AddCheckInsAsync(h.Id, day, 1);
-                        logger.LogInformation("Checked in habit {Habit} from GitHub for {Day}.", h.Id, day);
+                        await service.AddCheckInsAsync(h.Id, day, HabitUnits.DoneAmount(h));
+                        logger.LogInformation("Checked in habit {Habit} from {Provider} for {Day}.", h.Id, provider.Name, day);
                     }
 
                     return 0;
@@ -87,7 +89,72 @@ public sealed class AutoCheckInWorker(
         }
     }
 
-    private async Task<string?> FetchAsync(string user, CancellationToken cancellationToken)
+    /// <summary>Downloads a user's recent activity; the result turns it into active days for a given time zone.</summary>
+    private async Task<Func<TimeZoneInfo, IReadOnlySet<DateOnly>>?> ActivityAsync(string provider, string user, CancellationToken cancellationToken)
+    {
+        try
+        {
+            switch (provider)
+            {
+                case AutoCheckIn.GitHub:
+                    return await FetchGitHubAsync(user, cancellationToken) is { } github ? zone => AutoCheckIn.GitHubActiveDays(github, zone) : null;
+
+                case AutoCheckIn.ChessCom:
+                    // This month's and last month's archives, so yesterday is covered on the 1st.
+                    var now = DateTime.UtcNow;
+                    var months = new[] { now.AddDays(-2), now }.Select(d => (d.Year, d.Month)).Distinct();
+                    var archives = new List<string>();
+                    foreach (var (year, month) in months)
+                    {
+                        if (await GetAsync($"https://api.chess.com/pub/player/{Uri.EscapeDataString(user)}/games/{year}/{month:00}", cancellationToken) is { } json)
+                        {
+                            archives.Add(json);
+                        }
+                    }
+
+                    return archives.Count == 0 ? null : zone => archives.SelectMany(a => AutoCheckIn.ChessComActiveDays(a, zone)).ToHashSet();
+
+                case AutoCheckIn.LeetCode:
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, "https://leetcode.com/graphql"))
+                    {
+                        request.Headers.UserAgent.ParseAdd("CarpeDiem/1.0");
+                        request.Headers.Referrer = new Uri("https://leetcode.com/");
+                        request.Content = JsonContent.Create(new
+                        {
+                            query = "query($u:String!){matchedUser(username:$u){submissionCalendar}}",
+                            variables = new { u = user },
+                        });
+                        using var response = await httpFactory.CreateClient(HttpClientName).SendAsync(request, cancellationToken);
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            logger.LogInformation("LeetCode answered {Status} for {User}.", (int)response.StatusCode, user);
+                            return null;
+                        }
+
+                        var leetcode = await response.Content.ReadAsStringAsync(cancellationToken);
+                        return _ => AutoCheckIn.LeetCodeActiveDays(leetcode);
+                    }
+
+                default:
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            logger.LogInformation(ex, "Couldn't read {Provider} activity for {User}.", provider, user);
+            return null;
+        }
+    }
+
+    private async Task<string?> GetAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd("CarpeDiem/1.0 (habit tracker)");
+        using var response = await httpFactory.CreateClient(HttpClientName).SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync(cancellationToken) : null;
+    }
+
+    private async Task<string?> FetchGitHubAsync(string user, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/users/{Uri.EscapeDataString(user)}/events/public?per_page=100");
         request.Headers.UserAgent.ParseAdd("CarpeDiem/1.0");
