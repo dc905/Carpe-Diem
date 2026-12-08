@@ -1,6 +1,8 @@
 using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Calendar;
 using CarpeDiem.Core.Models;
+using CarpeDiem.Core.Parsing;
+using CarpeDiem.Core.Rules;
 using CarpeDiem.Data;
 using CarpeDiem.Web.Services;
 
@@ -12,6 +14,8 @@ namespace CarpeDiem.Web.Api;
 public static class ApiEndpoints
 {
     public sealed record FocusStart(int Minutes, string? Label);
+
+    public sealed record TextRequest(string? Text);
 
     public static IEndpointRouteBuilder MapCarpeDiemApi(this IEndpointRouteBuilder app)
     {
@@ -45,6 +49,115 @@ public static class ApiEndpoints
             }
         });
 
+        // Siri and Shortcuts: quick-add a task (or a habit) with the same syntax as the app's add bar.
+        api.MapPost("/add", async (TextRequest request, ITaskService tasks, IHabitService habits, IClock clock) =>
+        {
+            var text = request.Text?.Trim() ?? string.Empty;
+            if (text.Length == 0)
+            {
+                return Results.BadRequest(new { message = "Say what to add." });
+            }
+
+            if (text.StartsWith("habit ", StringComparison.OrdinalIgnoreCase))
+            {
+                var draft = QuickAddParser.ParseHabit(text[6..]);
+                draft = draft with { Name = draft.Name.Length > 0 ? char.ToUpper(draft.Name[0]) + draft.Name[1..] : draft.Name };
+                if (draft.Name.Length == 0)
+                {
+                    return Results.BadRequest(new { message = "What should the habit be called?" });
+                }
+
+                var count = (await habits.GetHabitsAsync(includeArchived: true)).Count;
+                await habits.CreateAsync(new Habit
+                {
+                    Name = draft.Name,
+                    Recurrence = draft.Recurrence,
+                    TimesPerPeriod = draft.TimesPerPeriod,
+                    StartDate = clock.Today,
+                    Icon = HabitPalette.GuessIcon(draft.Name),
+                    Color = HabitPalette.Next(count),
+                });
+                return Results.Ok(new { message = $"New habit: {draft.Name}." });
+            }
+
+            var task = QuickAddParser.ParseTask(text, clock.Today);
+            if (string.IsNullOrWhiteSpace(task.Title))
+            {
+                return Results.BadRequest(new { message = "I couldn't find a task in that." });
+            }
+
+            var projectId = task.Project is { } name ? (await tasks.FindProjectAsync(name) ?? await tasks.AddProjectAsync(name)).Id : (Guid?)null;
+            await tasks.AddAsync(new TodoTask
+            {
+                Title = task.Title,
+                Priority = task.Priority ?? Priority.P4,
+                ProjectId = projectId,
+                DueDate = task.DueDate,
+                DueTime = task.DueTime,
+                Recurrence = task.Recurrence,
+                Labels = task.Labels.ToList(),
+            });
+
+            var when = task.DueDate is { } due ? $" {DueWords(due, clock.Today)}{(task.DueTime is { } t ? " at " + Format.Time(t) : string.Empty)}" : string.Empty;
+            return Results.Ok(new { message = $"Added “{task.Title}”{when}." });
+        });
+
+        // Siri: "check in Gym". Matches the habit by name, forgivingly.
+        api.MapPost("/check-in", async (TextRequest request, IHabitService habits, IClock clock) =>
+        {
+            var all = await habits.GetHabitsAsync();
+            if (HabitMatcher.Find(all, request.Text) is not { } habit)
+            {
+                var names = Format.JoinNames(all.Select(h => h.Name).Take(6).ToList());
+                return Results.NotFound(new { message = all.Count == 0 ? "You don't have any habits yet." : $"I couldn't find that habit. You have {names}." });
+            }
+
+            var before = (await habits.GetOverviewAsync(clock.Today)).First(o => o.Habit.Id == habit.Id).Status;
+            if (before.IsComplete)
+            {
+                return Results.Ok(new { message = $"{habit.Icon} {habit.Name} is already done for {(before.Target > 1 || !before.IsDueToday ? "this period" : "today")}. {(before.Streak > 1 ? $"{before.Streak} in a row 🔥" : string.Empty)}".Trim() });
+            }
+
+            await habits.AddCheckInsAsync(habit.Id, clock.Today, 1);
+            var status = (await habits.GetOverviewAsync(clock.Today)).First(o => o.Habit.Id == habit.Id).Status;
+            var progress = status.Target > 1 && !status.IsComplete ? $" {status.Done} of {status.Target} done." : string.Empty;
+            var streak = status.Streak > 1 ? $" {status.Streak} in a row 🔥" : string.Empty;
+            return Results.Ok(new { message = $"{habit.Icon} {habit.Name} checked in.{progress}{streak}".Trim() });
+        });
+
+        // Siri: "what's left today?"
+        api.MapGet("/today", async (IHabitService habits, ITaskService tasks, IClock clock) =>
+        {
+            var today = clock.Today;
+            var overview = await habits.GetOverviewAsync(today);
+            var left = overview.Where(o => o.Status.IsDueToday && !o.Status.IsComplete && !o.Status.Skipped).Select(o => o.Habit.Name).ToList();
+            var due = await tasks.QueryAsync(new TaskQuery { DueTo = today });
+
+            var parts = new List<string>();
+            parts.Add(left.Count == 0 ? "All habits done for today." : $"Habits left: {Format.JoinNames(left)}.");
+            parts.Add(due.Count == 0
+                ? "No tasks due."
+                : $"{Format.Plural(due.Count, "task")} due: {Format.JoinNames(due.Take(5).Select(t => t.Title).ToList())}{(due.Count > 5 ? " and more" : string.Empty)}.");
+
+            return Results.Ok(new
+            {
+                message = string.Join(" ", parts),
+                habitsLeft = left,
+                tasksDue = due.Select(t => t.Title),
+            });
+        });
+
+        api.MapGet("/habits", async (IHabitService habits, IClock clock) =>
+            Results.Ok((await habits.GetOverviewAsync(clock.Today)).Select(o => new
+            {
+                id = o.Habit.Id,
+                name = o.Habit.Name,
+                icon = o.Habit.Icon,
+                done = o.Status.IsComplete,
+                due = o.Status.IsDueToday,
+                streak = o.Status.Streak,
+            })));
+
         // Private calendar feed: subscribe from Google Calendar, Apple Calendar or Outlook.
         app.MapGet("/calendar/{token}.ics", async (string token, AccountLookup lookup, IServiceScopeFactory scopes) =>
         {
@@ -77,6 +190,14 @@ public static class ApiEndpoints
 
         return app;
     }
+
+    private static string DueWords(DateOnly due, DateOnly today) => Format.Due(due, today) switch
+    {
+        "Today" => "for today",
+        "Tomorrow" => "for tomorrow",
+        var other when due.DayNumber - today.DayNumber is > 1 and < 7 => "for " + other,
+        var other => "for " + other,
+    };
 
     /// <summary>Everything the extension needs in one response: today's progress, focus and blocking rules.</summary>
     public static async Task<object> BuildStatusAsync(

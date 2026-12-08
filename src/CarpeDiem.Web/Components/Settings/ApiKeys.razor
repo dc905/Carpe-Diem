@@ -1,0 +1,47 @@
+@inject IApiTokenService Tokens
+
+<div class="card-actions start">
+    <input class="inline-input" @bind="_tokenName" placeholder="@Placeholder" maxlength="80" />
+    <button class="btn" @onclick="CreateToken"><Icon Name="plus" Size="16" /> Create key</button>
+</div>
+@if (_newSecret is not null)
+{
+    <div class="secret-box">
+        <p><strong>Copy this key now.</strong> It won't be shown again.</p>
+        <code class="secret">@_newSecret</code>
+    </div>
+}
+<div class="rows">
+    @foreach (var token in _tokens)
+    {
+        <div class="link-row">
+            <span class="link-row-icon"><Icon Name="link" Size="16" /></span>
+            <span class="link-row-text">@token.Name <span class="muted">· @token.Prefix… · @(token.LastUsedAt is { } used ? $"used {Format.Short(DateOnly.FromDateTime(used))}" : "never used")</span></span>
+            <button class="icon-btn" @onclick="() => Revoke(token.Id)" aria-label="Revoke @token.Name"><Icon Name="trash" Size="16" /></button>
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<ApiToken> _tokens = [];
+    private string _tokenName = string.Empty;
+    private string? _newSecret;
+
+    [Parameter] public string Placeholder { get; set; } = "Key name, e.g. Laptop Chrome";
+
+    protected override async Task OnInitializedAsync() => _tokens = await Tokens.ListAsync();
+
+    private async Task CreateToken()
+    {
+        var (_, secret) = await Tokens.CreateAsync(_tokenName);
+        _newSecret = secret;
+        _tokenName = string.Empty;
+        _tokens = await Tokens.ListAsync();
+    }
+
+    private async Task Revoke(Guid id)
+    {
+        await Tokens.RevokeAsync(id);
+        _tokens = await Tokens.ListAsync();
+    }
+}

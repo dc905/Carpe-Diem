@@ -1,0 +1,69 @@
+@inject NavigationManager Nav
+
+<section class="card">
+    <div class="card-head"><h2>Siri and the Action Button</h2></div>
+    <p class="card-text">
+        Make three shortcuts once, then say <em>“Hey Siri, add to Carpe Diem”</em>, <em>“Hey Siri, check in”</em> or
+        <em>“Hey Siri, what's left today”</em>. You can also put any of them on the iPhone's Action Button or the Lock Screen.
+    </p>
+    <h3 class="sub-heading">1. Create a key for your phone</h3>
+    <ApiKeys Placeholder="Key name, e.g. iPhone Siri" />
+</section>
+
+@foreach (var s in Shortcuts)
+{
+    <section class="card">
+        <div class="card-head"><h2>@s.Name</h2><span class="muted">“Hey Siri, @s.Name.ToLowerInvariant()”</span></div>
+        <p class="card-text">@s.What</p>
+        <ol class="steps">
+            <li>Open <strong>Shortcuts</strong>, tap <strong>+</strong> and name it <strong>@s.Name</strong>.</li>
+            @if (s.Body)
+            {
+                <li>Add <strong>Dictate Text</strong>@(s.Name == "Check in" ? " (or Ask for Input)" : null).</li>
+            }
+            <li>
+                Add <strong>Get Contents of URL</strong> with this address:
+                <code class="secret">@Base/api/v1/@s.Path</code>
+            </li>
+            <li>
+                Tap <strong>Show More</strong>. Method: <strong>@(s.Body ? "POST" : "GET")</strong>.
+                Under <em>Headers</em>, add <code>Authorization</code> with the value <code>Bearer </code> followed by your key (one space after Bearer).
+            </li>
+            @if (s.Body)
+            {
+                <li>Request Body: <strong>JSON</strong>. Add a <em>Text</em> field named <code>text</code> and set it to <strong>Dictated Text</strong>.</li>
+            }
+            <li>Add <strong>Get Dictionary Value</strong> for the key <code>message</code>, then <strong>Speak Text</strong> (or <strong>Show Result</strong>).</li>
+        </ol>
+        <p class="card-text small">Try: @s.Example</p>
+    </section>
+}
+
+<section class="card">
+    <div class="card-head"><h2>Quick-add cheat sheet</h2></div>
+    <ul class="steps">
+        <li><code>tomorrow</code>, <code>friday</code>, <code>dec 15</code>, <code>at 5pm</code> set the date and time.</li>
+        <li><code>p1</code> to <code>p4</code> set the priority, <code>#school</code> the project and <code>@@urgent</code> a label.</li>
+        <li><code>every monday</code>, <code>every 2 weeks</code> make it repeat.</li>
+        <li>Start with <code>habit</code> to create a habit instead: <em>“habit stretch every morning”</em>.</li>
+    </ul>
+</section>
+
+@code {
+    private sealed record ShortcutInfo(string Name, string Path, bool Body, string What, string Example);
+
+    private string Base => Nav.BaseUri.TrimEnd('/');
+
+    private static readonly ShortcutInfo[] Shortcuts =
+    [
+        new("Add to Carpe Diem", "add", true,
+            "Adds a task with the same smart syntax as the add bar. Say the date, time, priority and project naturally.",
+            "“Submit the SOEN lab Friday at 5pm p1 #school”"),
+        new("Check in", "check-in", true,
+            "Checks off a habit for today. It understands close-enough names, so “reading” finds “Read 20 min”.",
+            "“gym”, “drink water”, “the reading one”"),
+        new("What's left today", "today", false,
+            "Reads out the habits you still have to do and the tasks due today.",
+            "use it on the way home, or as a morning briefing from an Automation."),
+    ];
+}
