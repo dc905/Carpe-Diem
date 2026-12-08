@@ -667,3 +667,31 @@ p.center { margin-top: 28px; }
 .reconnect-spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: reconnect-spin 0.7s linear infinite; }
 @keyframes reconnect-in { to { opacity: 1; } }
 @keyframes reconnect-spin { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------- calendars */
+
+.cal-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; margin: 0 6px; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; border: 0; cursor: pointer; box-shadow: inset 0 0 0 2px rgba(255,255,255,.0); }
+.swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+.howto { margin: 0 0 12px; }
+.howto summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 4px 0; }
+.howto .steps { margin-top: 10px; }
+
+/* ---------------------------------------------------------------- friends */
+
+.board { list-style: none; margin: 0; padding: 0; }
+.board-row { display: grid; grid-template-columns: 32px 32px 1fr auto auto; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.board-row:first-child { border-top: 0; }
+.board-row.me .board-name { font-weight: 700; }
+.board-rank { text-align: center; font-weight: 700; color: var(--muted); }
+.board-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-today { font-size: 0.84rem; }
+.board-score { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 56px; text-align: right; }
+.avatar.small { width: 32px; height: 32px; font-size: 0.82rem; display: inline-grid; place-items: center; }
+.card-head h2 .avatar.small { margin-right: 6px; vertical-align: middle; }
+.empty-state { text-align: center; padding: 36px 20px; color: var(--muted); }
+.empty-emoji { font-size: 2.2rem; margin: 0 0 6px; }
+.share-follow { margin-top: 20px; width: 100%; justify-content: center; }
+@media (max-width: 520px) { .board-today { display: none; } .board-row { grid-template-columns: 28px 32px 1fr auto; } }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
