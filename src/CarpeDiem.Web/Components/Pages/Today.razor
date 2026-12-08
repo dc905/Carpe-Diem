@@ -7,22 +7,56 @@
 @inject IPreferencesService Preferences
 @inject ExternalCalendar Calendar
 
-<PageTitle>Today · Carpe Diem</PageTitle>
+<PageTitle>@(IsToday ? "Today" : Format.LongDate(Day)) · Carpe Diem</PageTitle>
 
-<header class="page-head">
+<header class="page-head day-head-bar">
     <div>
-        <p class="eyebrow">@Greeting</p>
-        <h1>@Format.LongDate(Today)</h1>
+        <p class="eyebrow">@(IsToday ? Greeting : Day == Today.AddDays(-1) ? "Yesterday" : "Looking back")</p>
+        <h1>@Format.LongDate(Day)</h1>
+    </div>
+    <div class="day-nav">
+        <a class="icon-btn" href="@DayLink(Day.AddDays(-1))" aria-label="Previous day"><Icon Name="chevron-left" Size="20" /></a>
+        @if (!IsToday)
+        {
+            <a class="btn small" href="">Today</a>
+        }
+        <a class="icon-btn @(IsToday ? "disabled" : null)" href="@(IsToday ? null : DayLink(Day.AddDays(1)))" aria-disabled="@IsToday" aria-label="Next day"><Icon Name="chevron-right" Size="20" /></a>
     </div>
 </header>
+
+<nav class="week-strip" aria-label="This week">
+    @foreach (var (date, ratio) in _week)
+    {
+        var future = date > Today;
+        <a class="week-day @(date == Day ? "on" : null) @(date == Today ? "is-today" : null) @(future ? "future" : null)"
+           href="@(future ? null : DayLink(date))" aria-disabled="@future" aria-current="@(date == Day ? "date" : null)">
+            <span class="wd-name">@date.ToString("ddd")[..1]</span>
+            <span class="wd-num" style="--p:@((ratio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))">@date.Day</span>
+        </a>
+    }
+</nav>
+
+@if (!IsToday)
+{
+    <p class="backfill-note"><Icon Name="calendar" Size="16" /> Filling in @Format.LongDate(Day). Check-ins here count toward your streaks.</p>
+}
 
 @if (Loaded)
 {
     <section class="summary" aria-label="Today's progress">
         <div class="summary-figure">
             <span class="big-number">@_done<small>/@_total</small></span>
-            <span class="summary-label">@(_total == 0 ? "Nothing planned yet" : _done == _total ? "All done. Carpe diem." : "done today")</span>
+            <span class="summary-label">@(_total == 0 ? "Nothing planned yet" : _done == _total ? "All done. Carpe diem." : IsToday ? "done today" : "done that day")</span>
         </div>
+        @if (_habitsDue > 0)
+        {
+            <div class="habit-dots" aria-hidden="true">
+                @foreach (var h in _habits.Where(h => h.Status.IsDueToday))
+                {
+                    <span class="habit-dot @(h.Status.IsComplete ? "done" : null)" style="--habit:@h.Habit.Color" title="@h.Habit.Name"></span>
+                }
+            </div>
+        }
         <div class="summary-stats">
             <div><strong>@_habitsDone/@_habitsDue</strong><span>Habits</span></div>
             <div><strong>@_completedToday</strong><span>Tasks done</span></div>
@@ -34,9 +68,12 @@
     </section>
 }
 
-<QuickAdd AllowModeSwitch DefaultDue="Today" />
+@if (IsToday)
+{
+    <QuickAdd AllowModeSwitch DefaultDue="Today" />
+}
 
-@if (_hasCalendar)
+@if (_hasCalendar && IsToday)
 {
     <section class="card">
         <div class="card-head">
@@ -68,16 +105,23 @@
     }
     else
     {
-        <div class="rows">
-            @foreach (var overview in _habits)
+        @foreach (var (group, habits) in HabitGroups.Split(_habits))
+        {
+            @if (group is not null)
             {
-                <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Today" />
+                <h3 class="group-title">@group <span class="muted">@habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete)/@habits.Count(h => h.Status.IsDueToday)</span></h3>
             }
-        </div>
+            <div class="rows">
+                @foreach (var overview in habits)
+                {
+                    <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Day" />
+                }
+            </div>
+        }
     }
 </section>
 
-@if (_overdue.Count > 0)
+@if (IsToday && _overdue.Count > 0)
 {
     <section class="card">
         <div class="card-head">
@@ -88,7 +132,7 @@
     </section>
 }
 
-<section class="card">
+<section class="card @(IsToday ? null : "hidden")">
     <div class="card-head">
         <h2>Tasks</h2>
         <a class="card-link" href="upcoming">Upcoming</a>
@@ -102,11 +146,21 @@
 
 @if (Loaded)
 {
-    <JournalCard Date="Today" />
+    <JournalCard @key="Day" Date="Day" />
 }
 
 @code {
+    [SupplyParameterFromQuery(Name = "day")] public string? DayParam { get; set; }
+
     private IReadOnlyList<HabitOverview> _habits = [];
+    private IReadOnlyList<(DateOnly Date, double Ratio)> _week = [];
+
+    /// <summary>The day being shown: today, or a past day picked with the arrows or the week strip.</summary>
+    private DateOnly Day => DateOnly.TryParseExact(DayParam, "yyyy-MM-dd", out var d) && d < Today && d >= Today.AddYears(-2) ? d : Today;
+
+    private bool IsToday => Day == Today;
+
+    private string DayLink(DateOnly date) => date >= Today ? "" : $"?day={date:yyyy-MM-dd}";
     private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _events = [];
     private int _calendarCount;
     private bool _hasCalendar;
@@ -133,7 +187,7 @@
 
     protected override async Task LoadAsync()
     {
-        var overview = await Habits.GetOverviewAsync(Today);
+        var overview = await Habits.GetOverviewAsync(Day);
         _habits = overview
             .OrderBy(h => !h.Status.IsDueToday)   // rest days last
             .ThenBy(h => h.Status.IsComplete)     // finished ones sink
@@ -142,9 +196,30 @@
         _habitsDone = _habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete);
         _bestStreak = _habits.Count == 0 ? 0 : _habits.Max(h => h.Status.Streak);
 
-        _overdue = await Tasks.QueryAsync(new TaskQuery { DueTo = Today.AddDays(-1) });
-        _today = await Tasks.QueryAsync(new TaskQuery { DueFrom = Today, DueTo = Today });
-        _completedToday = (await Tasks.GetCompletionsAsync(Clock.StartOfDayUtc(Today))).Count;
+        var dayStart = Clock.StartOfDayUtc(Day);
+        var dayEnd = Clock.StartOfDayUtc(Day.AddDays(1));
+        _completedToday = (await Tasks.GetCompletionsAsync(dayStart)).Count(c => c.CompletedAt < dayEnd);
+        if (IsToday)
+        {
+            _overdue = await Tasks.QueryAsync(new TaskQuery { DueTo = Today.AddDays(-1) });
+            _today = await Tasks.QueryAsync(new TaskQuery { DueFrom = Today, DueTo = Today });
+        }
+        else
+        {
+            (_overdue, _today) = ([], []);
+        }
+
+        // The week strip: how much of each day's habits got done.
+        var weekStart = Day.StartOfWeek();
+        var week = new List<(DateOnly, double)>();
+        for (var date = weekStart; date < weekStart.AddDays(7); date = date.AddDays(1))
+        {
+            var day = date == Day ? overview : date <= Today ? await Habits.GetOverviewAsync(date) : [];
+            var due = day.Count(h => h.Status.IsDueToday);
+            week.Add((date, due == 0 ? 0 : (double)day.Count(h => h.Status.IsDueToday && h.Status.IsComplete) / due));
+        }
+
+        _week = week;
 
         var prefs = await Preferences.GetAsync();
         _calendarCount = prefs.Calendars.Count;
