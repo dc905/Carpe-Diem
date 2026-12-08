@@ -1,44 +1,74 @@
 @inject IHabitService Habits
+@inject IClock Clock
+@using CarpeDiem.Core.Rules
 
-<div class="habit @(Status.IsComplete ? "complete" : null) @(!Status.IsDueToday ? "rest-day" : null) @(Status.Skipped ? "skipped" : null)" style="--habit:@Habit.Color">
-    <button class="habit-check" @onclick="Tap" disabled="@(!Status.IsDueToday || _busy)"
-            aria-label="@(Status.IsComplete ? $"Undo {Habit.Name}" : $"Check in {Habit.Name}")"
-            title="@(Status.IsComplete && TodayCount == 0 ? "Already done this period" : null)">
-        <ProgressRing Progress="Status.Progress" Color="@Habit.Color" />
-        @if (!Status.IsComplete)
-        {
-            <span class="habit-icon">@Habit.Icon</span>
-        }
-    </button>
-
-    <a class="habit-text" href="@($"habits/{Habit.Id}")">
-        <span class="habit-name">@Habit.Name</span>
-        <span class="habit-meta">
-            @if (Status.Skipped)
-            {
-                <text>Skipped · streak kept</text>
-            }
-            else if (!Status.IsDueToday)
-            {
-                <text>Rest day</text>
-            }
-            else if (Status.Target > 1)
-            {
-                <text>@Status.Done of @Status.Target @PeriodName</text>
-            }
-            else
-            {
-                @Habit.Schedule.Describe()
-            }
-        </span>
+<div class="habit @(Status.IsComplete ? "complete" : null) @(!CanAct ? "rest-day" : null) @(Status.Skipped ? "skipped" : null)" style="--habit:@Habit.Color">
+    <a class="habit-tile" href="@($"habits/{Habit.Id}")" tabindex="-1" aria-hidden="true">
+        <HabitIcon Value="@Habit.Icon" Size="20" />
     </a>
+
+    <div class="habit-text">
+        <a class="habit-name" href="@($"habits/{Habit.Id}")">@Habit.Name</a>
+        @if (_editing)
+        {
+            <form class="amount-edit" @onsubmit="SaveAmount" @onsubmit:preventDefault>
+                <input inputmode="decimal" @bind="_amountText" aria-label="Amount for @Format.Short(Day)" autofocus />
+                <span class="muted">@Unit.Label</span>
+                <button class="btn small primary" type="submit">Save</button>
+                <button class="btn small ghost" type="button" @onclick="() => _editing = false">Cancel</button>
+            </form>
+        }
+        else
+        {
+            <span class="habit-meta">
+                @if (Status.Skipped)
+                {
+                    <text>Skipped · streak kept</text>
+                }
+                else if (BeforeStart)
+                {
+                    <text>Before you started · tap to fill in</text>
+                }
+                else if (!Status.IsDueToday)
+                {
+                    <text>Rest day</text>
+                }
+                else if (Unit.Key is not null)
+                {
+                    <button type="button" class="amount-btn" @onclick="StartEditing" title="Type an exact amount">
+                        @HabitUnits.Format(Status.Done, Unit, withLabel: false) / @HabitUnits.Format(Status.Target, Unit)
+                    </button>
+                    @if (PeriodName != "today")
+                    {
+                        <text> @PeriodName</text>
+                    }
+                }
+                else if (Status.Target > 1)
+                {
+                    <text>@Status.Done of @Status.Target @PeriodName</text>
+                }
+                else
+                {
+                    @HabitUnits.Describe(Habit)
+                }
+                @if (Status.Streak > 0)
+                {
+                    <span class="streak-chip" title="Current streak"><Icon Name="flame" Size="13" /> @Status.Streak</span>
+                }
+            </span>
+            @if (!Single && CanAct && Status.Progress is > 0 and < 1)
+            {
+                <span class="habit-bar" aria-hidden="true"><span style="width:@((Status.Progress * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></span></span>
+            }
+        }
+    </div>
 
     @if (ShowWeek)
     {
         <div class="week" aria-label="Last 7 days">
             @for (var i = 6; i >= 0; i--)
             {
-                var day = Today.AddDays(-i);
+                var day = Day.AddDays(-i);
                 var count = Overview.Recent.GetValueOrDefault(day);
                 var scheduled = Habit.Schedule.IsScheduled(day);
                 var dailyish = Habit.Recurrence.HasSpecificDays || Habit.Recurrence is { Frequency: Frequency.Daily, Interval: 1 };
@@ -51,81 +81,112 @@
     @if (Status.IsDueToday && !Status.IsComplete)
     {
         <button class="icon-btn small skip-btn @(Status.Skipped ? "on" : null)" @onclick="ToggleSkip" disabled="@_busy"
-                aria-label="@(Status.Skipped ? $"Undo skip for {Habit.Name}" : $"Skip {Habit.Name} today")"
-                title="@(Status.Skipped ? "Undo skip" : "Skip today without losing your streak")">
+                aria-label="@(Status.Skipped ? $"Undo skip for {Habit.Name}" : $"Skip {Habit.Name} on {Format.Short(Day)}")"
+                title="@(Status.Skipped ? "Undo skip" : "Skip without losing your streak")">
             <Icon Name="skip" Size="16" />
         </button>
     }
 
-    @if (Status.Target > 1 && TodayCount > 0)
+    @if (!Single && DayCount > 0 && !Status.IsComplete)
     {
-        <button class="icon-btn small" @onclick="Undo" disabled="@_busy" aria-label="Remove one check-in"><Icon Name="minus" Size="16" /></button>
+        <button class="icon-btn small" @onclick="RemoveStep" disabled="@_busy" aria-label="Remove @StepLabel"><Icon Name="minus" Size="16" /></button>
     }
 
-    <span class="streak @(Status.Streak > 0 ? "alive" : null)" title="Current streak">
-        <Icon Name="flame" Size="16" /> @Status.Streak
-    </span>
+    <button class="habit-action @(Single ? "single" : "multi") @(Status.IsComplete ? "done" : null)" @onclick="Tap" disabled="@(!CanAct || _busy)"
+            aria-label="@ActionLabel" title="@ActionLabel">
+        @if (Status.IsComplete)
+        {
+            <Icon Name="check" Size="20" />
+        }
+        else if (Single)
+        {
+            <Icon Name="check" Size="18" />
+        }
+        else
+        {
+            <ProgressRing Progress="Status.Progress" Color="@Habit.Color" Size="40" />
+            <span class="plus"><Icon Name="plus" Size="18" /></span>
+        }
+    </button>
 </div>
 
 @code {
     [Parameter, EditorRequired] public HabitOverview Overview { get; set; } = default!;
+
+    /// <summary>The day this row checks in for (today, or a day you went back to).</summary>
     [Parameter, EditorRequired] public DateOnly Today { get; set; }
     [Parameter] public bool ShowWeek { get; set; }
 
     private bool _busy;
+    private bool _editing;
+    private string _amountText = string.Empty;
 
+    private DateOnly Day => Today;
     private Habit Habit => Overview.Habit;
     private HabitStatus Status => Overview.Status;
-    private int TodayCount => Overview.TodayCount(Today);
+    private HabitUnits.Unit Unit => HabitUnits.Of(Habit);
+    private int DayCount => Overview.TodayCount(Day);
+    private bool Single => HabitUnits.IsSingleStep(Habit);
+    private bool BeforeStart => Day < Habit.StartDate;
+
+    /// <summary>Scheduled days can be checked in, and so can days before the start (to bring over an existing streak).</summary>
+    private bool CanAct => Day <= Clock.Today && (Status.IsDueToday || BeforeStart);
+
+    private string StepLabel => Unit.Key is null ? "one check-in" : HabitUnits.Format(HabitUnits.TapAmount(Habit), Unit);
+
+    private string ActionLabel => Status.IsComplete
+        ? (Single ? $"Undo {Habit.Name}" : $"Remove {StepLabel} from {Habit.Name}")
+        : Single ? $"Check off {Habit.Name}" : $"Add {StepLabel} to {Habit.Name}";
 
     private string PeriodName => Habit.Recurrence.Frequency switch
     {
         Frequency.Daily when Habit.Recurrence.Interval == 1 => "today",
+        _ when Habit.Recurrence.HasSpecificDays => "today",
         Frequency.Weekly when Habit.Recurrence.Interval == 1 => "this week",
         Frequency.Monthly when Habit.Recurrence.Interval == 1 => "this month",
         Frequency.Yearly when Habit.Recurrence.Interval == 1 => "this year",
         _ => "this period",
     };
 
-    private async Task Tap()
+    private Task Tap() => Run(async () =>
     {
-        _busy = true;
-        try
+        if (!Status.IsComplete)
         {
-            if (!Status.IsComplete)
-            {
-                await Habits.AddCheckInsAsync(Habit.Id, Today, 1);
-            }
-            else if (TodayCount > 0)
-            {
-                await Habits.AddCheckInsAsync(Habit.Id, Today, Status.Target > 1 ? -TodayCount : -1);
-            }
+            // One tap finishes a single-step habit (whatever its goal); a multi-step one grows by a step.
+            var amount = Single ? Math.Max(HabitUnits.TapAmount(Habit), Status.Target - Status.Done) : HabitUnits.TapAmount(Habit);
+            await Habits.AddCheckInsAsync(Habit.Id, Day, amount);
         }
-        finally
+        else if (DayCount > 0)
         {
-            _busy = false;
+            await Habits.AddCheckInsAsync(Habit.Id, Day, Single ? -DayCount : -Math.Min(DayCount, HabitUnits.TapAmount(Habit)));
         }
+    });
+
+    private Task RemoveStep() => Run(() => Habits.AddCheckInsAsync(Habit.Id, Day, -Math.Min(DayCount, HabitUnits.TapAmount(Habit))));
+
+    private Task ToggleSkip() => Run(() => Habits.SetSkippedAsync(Habit.Id, Day, !Status.Skipped));
+
+    private void StartEditing()
+    {
+        _amountText = HabitUnits.Number(DayCount, Unit);
+        _editing = true;
     }
 
-    private async Task ToggleSkip()
+    private Task SaveAmount() => Run(async () =>
     {
-        _busy = true;
-        try
+        if (HabitUnits.Parse(_amountText, Unit) is { } amount)
         {
-            await Habits.SetSkippedAsync(Habit.Id, Today, !Status.Skipped);
+            await Habits.SetCheckInsAsync(Habit.Id, Day, amount);
+            _editing = false;
         }
-        finally
-        {
-            _busy = false;
-        }
-    }
+    });
 
-    private async Task Undo()
+    private async Task Run(Func<Task> work)
     {
         _busy = true;
         try
         {
-            await Habits.AddCheckInsAsync(Habit.Id, Today, -1);
+            await work();
         }
         finally
         {

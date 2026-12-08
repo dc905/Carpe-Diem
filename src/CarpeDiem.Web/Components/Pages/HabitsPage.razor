@@ -38,8 +38,11 @@
                 var index = i;
                 var habit = _active[i].Habit;
                 <div class="link-row reorder-row" @key="habit.Id">
-                    <span class="link-row-icon">@habit.Icon</span>
-                    <span class="link-row-text">@habit.Name</span>
+                    <span class="link-row-icon"><HabitIcon Value="@habit.Icon" Size="18" /></span>
+                    <span class="link-row-text">@habit.Name@if (habit.Group is not null)
+                        {
+                            <span class="muted"> · @habit.Group</span>
+                        }</span>
                     <button class="icon-btn" disabled="@(index == 0 || _saving)" @onclick="() => Move(index, -1)" aria-label="Move @habit.Name up"><Icon Name="arrow-up" /></button>
                     <button class="icon-btn" disabled="@(index == _active.Count - 1 || _saving)" @onclick="() => Move(index, 1)" aria-label="Move @habit.Name down"><Icon Name="arrow-down" /></button>
                 </div>
@@ -54,12 +57,19 @@
     }
     else
     {
-        <div class="rows">
-            @foreach (var overview in _active)
+        @foreach (var (group, habits) in HabitGroups.Split(_active))
+        {
+            @if (group is not null)
             {
-                <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Today" ShowWeek />
+                <h3 class="group-title">@group <span class="muted">@habits.Count</span></h3>
             }
-        </div>
+            <div class="rows">
+                @foreach (var overview in habits)
+                {
+                    <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Today" ShowWeek />
+                }
+            </div>
+        }
     }
 </section>
 
@@ -76,7 +86,7 @@
                 @foreach (var habit in _archived)
                 {
                     <a class="link-row" href="@($"habits/{habit.Id}")">
-                        <span class="link-row-icon">@habit.Icon</span>
+                        <span class="link-row-icon"><HabitIcon Value="@habit.Icon" Size="18" /></span>
                         <span class="link-row-text">@habit.Name</span>
                         <span class="muted">Best streak @habit.BestStreak</span>
                     </a>
