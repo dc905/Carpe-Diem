@@ -187,6 +187,9 @@ namespace CarpeDiem.Data.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("Group")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -242,6 +245,8 @@ namespace CarpeDiem.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("UserId", "EndDate");
+
                     b.HasIndex("UserId", "IsArchived", "Order");
 
                     b.ToTable("habits", (string)null);
@@ -270,6 +275,28 @@ namespace CarpeDiem.Data.Migrations
                     b.HasIndex("UserId", "Date");
 
                     b.ToTable("habit_entries", (string)null);
+                });
+
+            modelBuilder.Entity("CarpeDiem.Core.Models.IntegrationKey", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Secret")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "Provider");
+
+                    b.ToTable("integration_keys", (string)null);
                 });
 
             modelBuilder.Entity("CarpeDiem.Core.Models.Project", b =>
@@ -843,6 +870,15 @@ namespace CarpeDiem.Data.Migrations
                     b.HasOne("CarpeDiem.Core.Models.Habit", null)
                         .WithMany()
                         .HasForeignKey("HabitId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CarpeDiem.Core.Models.IntegrationKey", b =>
+                {
+                    b.HasOne("CarpeDiem.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
