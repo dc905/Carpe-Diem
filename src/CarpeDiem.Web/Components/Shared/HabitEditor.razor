@@ -3,40 +3,84 @@
 @inject IHabitService Habits
 @inject IClock Clock
 @inject NavigationManager Nav
+@using CarpeDiem.Core.Rules
 
 @if (_draft is not null)
 {
     <Modal Title="@(_isNew ? "New habit" : "Edit habit")" OnClose="State.Close">
         <ChildContent>
             <div class="habit-identity" style="--habit:@_draft.Color">
-                <span class="habit-preview">@_draft.Icon</span>
+                <span class="habit-preview"><HabitIcon Value="@_draft.Icon" Size="26" /></span>
                 <input class="title-input" @bind="Name" placeholder="Habit name, e.g. Read" aria-label="Name" />
             </div>
 
-            <div class="picker" role="group" aria-label="Icon">
-                @foreach (var icon in HabitPalette.Icons)
+            <div class="editor-section">
+                <div class="section-row">
+                    <span class="section-label">Icon</span>
+                    <div class="mini-tabs" role="tablist">
+                        <button type="button" role="tab" class="@(_iconTab == "icons" ? "on" : null)" @onclick='() => _iconTab = "icons"'>Symbols</button>
+                        <button type="button" role="tab" class="@(_iconTab == "emoji" ? "on" : null)" @onclick='() => _iconTab = "emoji"'>Emoji</button>
+                    </div>
+                </div>
+                @if (_iconTab == "icons")
                 {
-                    <button type="button" class="emoji @(icon == _draft.Icon ? "on" : null)" @onclick="() => _draft.Icon = icon">@icon</button>
+                    <div class="icon-grid" role="group" aria-label="Symbols" style="--habit:@_draft.Color">
+                        @foreach (var glyph in HabitIcons.All)
+                        {
+                            var value = HabitIcons.Prefix + glyph.Key;
+                            <button type="button" class="glyph @(value == _draft.Icon ? "on" : null)" title="@glyph.Label" aria-label="@glyph.Label"
+                                    @onclick="() => _draft.Icon = value"><HabitIcon Value="@value" Size="20" /></button>
+                        }
+                    </div>
                 }
-                <input class="emoji-input" @bind="_draft.Icon" maxlength="4" aria-label="Custom icon" />
-            </div>
-            <div class="picker" role="group" aria-label="Colour">
-                @foreach (var color in HabitPalette.Colors)
+                else
                 {
-                    <button type="button" class="swatch @(color == _draft.Color ? "on" : null)" style="background:@color"
-                            @onclick="() => _draft.Color = color" aria-label="Colour @color"></button>
+                    <div class="picker" role="group" aria-label="Emoji">
+                        @foreach (var icon in HabitPalette.Icons)
+                        {
+                            <button type="button" class="emoji @(icon == _draft.Icon ? "on" : null)" @onclick="() => _draft.Icon = icon">@icon</button>
+                        }
+                        <input class="emoji-input" @bind="CustomEmoji" maxlength="4" placeholder="🙂" aria-label="Any emoji" />
+                    </div>
                 }
             </div>
 
+            <div class="editor-section">
+                <span class="section-label">Colour</span>
+                <div class="picker swatches-wide" role="group" aria-label="Colour">
+                    @foreach (var color in HabitPalette.PickerColors)
+                    {
+                        <button type="button" class="swatch @(color == _draft.Color ? "on" : null)" style="background:@color"
+                                @onclick="() => _draft.Color = color" aria-label="Colour @color"></button>
+                    }
+                    <label class="swatch custom @(!HabitPalette.PickerColors.Contains(_draft.Color) ? "on" : null)" title="Any colour"
+                           style="@(!HabitPalette.PickerColors.Contains(_draft.Color) ? $"background:{_draft.Color}" : null)">
+                        <input type="color" @bind="_draft.Color" @bind:event="oninput" aria-label="Any colour" />
+                        <Icon Name="plus" Size="14" />
+                    </label>
+                </div>
+            </div>
+
             <div class="field-grid">
+                <label class="span-2">
+                    <span>Group (optional)</span>
+                    <input @bind="_draft.Group" list="habit-groups" placeholder="Morning, Health, School…" maxlength="40" />
+                    <datalist id="habit-groups">
+                        @foreach (var group in _groups)
+                        {
+                            <option value="@group"></option>
+                        }
+                    </datalist>
+                </label>
+
                 <label class="span-2">
                     <span>How often</span>
                     <select @bind="Kind">
                         <option value="daily">Every day (or every few days)</option>
                         <option value="days">On specific days of the week</option>
-                        <option value="weekly">A number of times per week</option>
-                        <option value="monthly">A number of times per month</option>
-                        <option value="yearly">A number of times per year</option>
+                        <option value="weekly">Over a week</option>
+                        <option value="monthly">Over a month</option>
+                        <option value="yearly">Over a year</option>
                     </select>
                 </label>
 
@@ -52,13 +96,9 @@
                         }
                     </div>
                 }
-                else
+                else if (Interval > 1 || Kind != "daily")
                 {
-                    <label>
-                        <span>Times</span>
-                        <input type="number" min="1" max="999" @bind="_draft.TimesPerPeriod" />
-                    </label>
-                    <label>
+                    <label class="span-2">
                         <span>Every</span>
                         <span class="inline-field">
                             <input type="number" min="1" max="365" @bind="Interval" />
@@ -68,6 +108,48 @@
                 }
 
                 <label>
+                    <span>Measure in</span>
+                    <select @bind="UnitKey">
+                        @foreach (var unit in HabitUnits.All)
+                        {
+                            <option value="@(unit.Key ?? "")">@unit.Name</option>
+                        }
+                        <option value="custom">Something else…</option>
+                    </select>
+                </label>
+                @if (UnitKey == "custom")
+                {
+                    <label>
+                        <span>Unit name</span>
+                        <input @bind="CustomUnit" placeholder="push-ups, km, chapters…" maxlength="16" />
+                    </label>
+                }
+                else if (_draft.Unit is null && Kind != "days")
+                {
+                    <label>
+                        <span>Times @PeriodWord</span>
+                        <input type="number" min="1" max="999" @bind="_draft.TimesPerPeriod" />
+                    </label>
+                }
+
+                @if (_draft.Unit is not null)
+                {
+                    <label>
+                        <span>Goal @PeriodWord (@CurrentUnit.Label)</span>
+                        <input inputmode="decimal" @bind="GoalText" />
+                    </label>
+                    <label>
+                        <span>Each + adds (@CurrentUnit.Label)</span>
+                        <input inputmode="decimal" @bind="StepText" />
+                    </label>
+                }
+
+                <div class="schedule-preview span-2">
+                    <Icon Name="repeat" Size="14" /> @Preview
+                    <span class="muted">· @(HabitUnits.IsSingleStep(PreviewHabit) ? "one tap to check off" : "tap + to add progress")</span>
+                </div>
+
+                <label>
                     <span>Start date</span>
                     <input type="date" @bind="_draft.StartDate" />
                 </label>
@@ -75,16 +157,31 @@
                     <span>Reminder (optional)</span>
                     <input type="time" @bind="_draft.ReminderTime" @bind:format="HH:mm" />
                 </label>
-                <div class="schedule-preview">
-                    <Icon Name="repeat" Size="14" /> @(BuildSchedule().Describe())
+            </div>
+
+            <div class="editor-section">
+                <span class="section-label">Check in automatically (optional)</span>
+                <div class="provider-chips" role="group" aria-label="Integrations">
+                    <button type="button" class="chip-btn @(_provider is null ? "on" : null)" @onclick="() => SetProvider(null)">Off</button>
+                    @foreach (var provider in AutoCheckIn.Providers)
+                    {
+                        <button type="button" class="chip-btn @(_provider == provider.Key ? "on" : null)" disabled="@(!provider.Available)"
+                                @onclick="() => SetProvider(provider.Key)">
+                            @provider.Name@if (!provider.Available)
+                            {
+                                <small> soon</small>
+                            }
+                        </button>
+                    }
                 </div>
+                @if (AutoCheckIn.Providers.FirstOrDefault(p => p.Key == _provider) is { } chosen)
+                {
+                    <input class="field-input" @bind="_providerUser" placeholder="@chosen.Placeholder" autocomplete="off" autocapitalize="off" spellcheck="false" />
+                    <small class="hint">Checks this habit in on days with @chosen.Activity. Updates every 15 minutes.</small>
+                }
+            </div>
 
-                <label class="span-2">
-                    <span>Check in automatically from GitHub (optional)</span>
-                    <input @bind="GitHubUser" placeholder="Your GitHub username, e.g. dc905" autocomplete="off" autocapitalize="off" spellcheck="false" />
-                    <small class="hint">Checks this habit in on days you push to a public repository. Updates every 15 minutes.</small>
-                </label>
-
+            <div class="field-grid">
                 <label class="span-2">
                     <span>Notes</span>
                     <textarea @bind="_draft.Description" rows="2" placeholder="Why this habit matters, or how you'll do it"></textarea>
@@ -126,10 +223,126 @@
     private bool _busy;
     private string? _error;
 
-    private string? GitHubUser
+    private string _iconTab = "icons";
+    private IReadOnlyList<string> _groups = [];
+    private string? _provider;
+    private string? _providerUser;
+    private string _unitKey = string.Empty;
+    private string? _customUnit;
+    private string _goalText = string.Empty;
+    private string _stepText = string.Empty;
+
+    private HabitUnits.Unit CurrentUnit => HabitUnits.Of(_draft?.Unit);
+
+    private string PeriodWord => _kind switch
     {
-        get => CarpeDiem.Core.Rules.AutoCheckIn.GitHubUserOf(_draft?.AutoCheckIn);
-        set => _draft!.AutoCheckIn = string.IsNullOrWhiteSpace(value) ? null : "github:" + value.Trim();
+        "weekly" => "per week",
+        "monthly" => "per month",
+        "yearly" => "per year",
+        _ when _interval > 1 => "each time",
+        _ => "per day",
+    };
+
+    private string CustomEmoji
+    {
+        get => _draft is not null && !_draft.Icon.StartsWith(HabitIcons.Prefix) && !HabitPalette.Icons.Contains(_draft.Icon) ? _draft.Icon : string.Empty;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                _draft!.Icon = value.Trim();
+            }
+        }
+    }
+
+    /// <summary>"" = plain check-ins, a known unit key, or "custom".</summary>
+    private string UnitKey
+    {
+        get => _unitKey;
+        set
+        {
+            _unitKey = value;
+            if (value == "custom")
+            {
+                ApplyUnit(string.IsNullOrWhiteSpace(_customUnit) ? null : _customUnit);
+                return;
+            }
+
+            ApplyUnit(string.IsNullOrEmpty(value) ? null : value);
+        }
+    }
+
+    private string? CustomUnit
+    {
+        get => _customUnit;
+        set
+        {
+            _customUnit = value?.Trim();
+            ApplyUnit(string.IsNullOrWhiteSpace(_customUnit) ? null : _customUnit);
+        }
+    }
+
+    /// <summary>Switching units resets the goal and step to the unit's sensible defaults.</summary>
+    private void ApplyUnit(string? key)
+    {
+        _draft!.Unit = key;
+        var unit = HabitUnits.Of(key);
+        _draft.TimesPerPeriod = unit.DefaultGoal;
+        _draft.Step = unit.DefaultStep;
+        SyncAmountTexts();
+    }
+
+    private void SyncAmountTexts()
+    {
+        _goalText = HabitUnits.Number(_draft!.TimesPerPeriod, CurrentUnit);
+        _stepText = HabitUnits.Number(Math.Max(1, _draft.Step), CurrentUnit);
+    }
+
+    private string GoalText
+    {
+        get => _goalText;
+        set
+        {
+            _goalText = value;
+            if (HabitUnits.Parse(value, CurrentUnit) is > 0 and var goal)
+            {
+                _draft!.TimesPerPeriod = goal;
+            }
+        }
+    }
+
+    private string StepText
+    {
+        get => _stepText;
+        set
+        {
+            _stepText = value;
+            if (HabitUnits.Parse(value, CurrentUnit) is > 0 and var step)
+            {
+                _draft!.Step = step;
+            }
+        }
+    }
+
+    private Habit PreviewHabit
+    {
+        get
+        {
+            var preview = _draft!.Clone();
+            preview.Recurrence = BuildSchedule().Recurrence;
+            return HabitRules.Sanitize(preview);
+        }
+    }
+
+    private string Preview => HabitUnits.Describe(PreviewHabit);
+
+    private void SetProvider(string? key)
+    {
+        _provider = key;
+        if (key is null)
+        {
+            _providerUser = null;
+        }
     }
 
     private string Kind
@@ -202,6 +415,19 @@
 
         if (_draft is not null)
         {
+            _groups = (await Habits.GetHabitsAsync(includeArchived: true)).Select(h => h.Group).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+            _iconTab = HabitIcons.Find(_draft.Icon) is not null || _isNew ? "icons" : "emoji";
+            if (_isNew)
+            {
+                _draft.Icon = HabitPalette.GuessIcon(string.Empty);
+            }
+
+            _provider = AutoCheckIn.ProviderOf(_draft.AutoCheckIn)?.Key;
+            _providerUser = AutoCheckIn.UserOf(_draft.AutoCheckIn);
+            _unitKey = _draft.Unit is null ? string.Empty : HabitUnits.All.Any(u => u.Key == _draft.Unit) ? _draft.Unit : "custom";
+            _customUnit = _unitKey == "custom" ? _draft.Unit : null;
+            SyncAmountTexts();
+
             var rule = _draft.Recurrence;
             _interval = rule.Interval;
             _days = rule.HasSpecificDays ? rule.Days.Days().ToHashSet() : [];
@@ -258,9 +484,33 @@
             return;
         }
 
-        if (_draft.AutoCheckIn is not null && CarpeDiem.Core.Rules.AutoCheckIn.Normalize(_draft.AutoCheckIn) is null)
+        _draft.AutoCheckIn = null;
+        if (_provider is not null)
         {
-            _error = "That doesn't look like a GitHub username.";
+            var name = AutoCheckIn.Providers.First(p => p.Key == _provider).Name;
+            if (string.IsNullOrWhiteSpace(_providerUser))
+            {
+                _error = $"Add your {name} username, or turn automatic check-ins off.";
+                return;
+            }
+
+            _draft.AutoCheckIn = AutoCheckIn.Normalize($"{_provider}:{_providerUser}");
+            if (_draft.AutoCheckIn is null)
+            {
+                _error = $"That doesn't look like a {name} username.";
+                return;
+            }
+        }
+
+        if (UnitKey == "custom" && string.IsNullOrWhiteSpace(_customUnit))
+        {
+            _error = "Name the unit, e.g. push-ups.";
+            return;
+        }
+
+        if (_draft.Unit is not null && (HabitUnits.Parse(_goalText, CurrentUnit) is not > 0 || HabitUnits.Parse(_stepText, CurrentUnit) is not > 0))
+        {
+            _error = "Goal and step need to be numbers above 0.";
             return;
         }
 
