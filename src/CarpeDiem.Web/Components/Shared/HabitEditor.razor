@@ -4,6 +4,9 @@
 @inject IClock Clock
 @inject NavigationManager Nav
 @using CarpeDiem.Core.Rules
+@inject IIntegrationKeyService IntegrationKeys
+@inject Microsoft.AspNetCore.DataProtection.IDataProtectionProvider Protection
+@inject IHttpClientFactory HttpFactory
 
 @if (_draft is not null)
 {
@@ -157,6 +160,23 @@
                     <span>Reminder (optional)</span>
                     <input type="time" @bind="_draft.ReminderTime" @bind:format="HH:mm" />
                 </label>
+                <label class="span-2">
+                    <span>Ends on (optional, for temporary habits)</span>
+                    <input type="date" @bind="_draft.EndDate" min="@_draft.StartDate.ToString("yyyy-MM-dd")" />
+                </label>
+                <div class="span-2 provider-chips quick-ends">
+                    <button type="button" class="chip-btn" @onclick="() => _draft.EndDate = Clock.Today.AddDays(27)">4 weeks</button>
+                    <button type="button" class="chip-btn" @onclick="() => _draft.EndDate = EndOfMonth(Clock.Today)">End of month</button>
+                    <button type="button" class="chip-btn" @onclick="() => _draft.EndDate = Clock.Today.AddMonths(3).AddDays(-1)">3 months</button>
+                    @if (_draft.EndDate is not null)
+                    {
+                        <button type="button" class="chip-btn" @onclick="() => _draft.EndDate = null">No end</button>
+                    }
+                </div>
+                @if (_draft.EndDate is { } ends)
+                {
+                    <small class="hint span-2">After @Format.Short(ends) it moves to Finished and keeps its streak and history.</small>
+                }
             </div>
 
             <div class="editor-section">
@@ -176,8 +196,26 @@
                 </div>
                 @if (AutoCheckIn.Providers.FirstOrDefault(p => p.Key == _provider) is { } chosen)
                 {
-                    <input class="field-input" @bind="_providerUser" placeholder="@chosen.Placeholder" autocomplete="off" autocapitalize="off" spellcheck="false" />
-                    <small class="hint">Checks this habit in on days with @chosen.Activity. Updates every 15 minutes.</small>
+                    @if (chosen.NeedsKey)
+                    {
+                        @if (_hasKey && !_replaceKey)
+                        {
+                            <div class="key-row">
+                                <span class="key-ok"><Icon Name="check" Size="16" /> @chosen.Name is connected</span>
+                                <button type="button" class="btn small ghost" @onclick="() => _replaceKey = true">Use another key</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <input class="field-input" type="password" @bind="_providerKey" placeholder="@chosen.Placeholder" autocomplete="off" />
+                            <small class="hint">@chosen.KeyHelp It's stored encrypted and never shown again.</small>
+                        }
+                    }
+                    else
+                    {
+                        <input class="field-input" @bind="_providerUser" placeholder="@chosen.Placeholder" autocomplete="off" autocapitalize="off" spellcheck="false" />
+                    }
+                    <small class="hint">Checks this habit in on days with @chosen.Activity, including the last 90 days when you first connect it. Updates every 15 minutes.</small>
                 }
             </div>
 
@@ -227,6 +265,11 @@
     private IReadOnlyList<string> _groups = [];
     private string? _provider;
     private string? _providerUser;
+    private string? _providerKey;
+    private bool _hasKey;
+    private bool _replaceKey;
+
+    private static DateOnly EndOfMonth(DateOnly day) => new DateOnly(day.Year, day.Month, 1).AddMonths(1).AddDays(-1);
     private string _unitKey = string.Empty;
     private string? _customUnit;
     private string _goalText = string.Empty;
@@ -424,6 +467,9 @@
 
             _provider = AutoCheckIn.ProviderOf(_draft.AutoCheckIn)?.Key;
             _providerUser = AutoCheckIn.UserOf(_draft.AutoCheckIn);
+            _providerKey = null;
+            _replaceKey = false;
+            _hasKey = await IntegrationKeys.HasAsync(AutoCheckIn.Hevy);
             _unitKey = _draft.Unit is null ? string.Empty : HabitUnits.All.Any(u => u.Key == _draft.Unit) ? _draft.Unit : "custom";
             _customUnit = _unitKey == "custom" ? _draft.Unit : null;
             SyncAmountTexts();
@@ -485,7 +531,31 @@
         }
 
         _draft.AutoCheckIn = null;
-        if (_provider is not null)
+        if (AutoCheckIn.Providers.FirstOrDefault(p => p.Key == _provider) is { NeedsKey: true } keyed)
+        {
+            if (!string.IsNullOrWhiteSpace(_providerKey))
+            {
+                _busy = true;
+                var problem = await HevyKeys.CheckAsync(HttpFactory, _providerKey);
+                _busy = false;
+                if (problem is not null)
+                {
+                    _error = problem;
+                    return;
+                }
+
+                await IntegrationKeys.SetAsync(keyed.Key, HevyKeys.Protect(Protection, _providerKey));
+                (_hasKey, _replaceKey, _providerKey) = (true, false, null);
+            }
+            else if (!_hasKey)
+            {
+                _error = $"Paste your {keyed.Name} API key, or turn automatic check-ins off.";
+                return;
+            }
+
+            _draft.AutoCheckIn = $"{keyed.Key}:{AutoCheckIn.KeyAccount}";
+        }
+        else if (_provider is not null)
         {
             var name = AutoCheckIn.Providers.First(p => p.Key == _provider).Name;
             if (string.IsNullOrWhiteSpace(_providerUser))
