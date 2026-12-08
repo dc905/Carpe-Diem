@@ -80,6 +80,12 @@
                 </div>
 
                 <label class="span-2">
+                    <span>Check in automatically from GitHub (optional)</span>
+                    <input @bind="GitHubUser" placeholder="Your GitHub username, e.g. dc905" autocomplete="off" autocapitalize="off" spellcheck="false" />
+                    <small class="hint">Checks this habit in on days you push to a public repository. Updates every 15 minutes.</small>
+                </label>
+
+                <label class="span-2">
                     <span>Notes</span>
                     <textarea @bind="_draft.Description" rows="2" placeholder="Why this habit matters, or how you'll do it"></textarea>
                 </label>
@@ -119,6 +125,12 @@
     private bool _confirmDelete;
     private bool _busy;
     private string? _error;
+
+    private string? GitHubUser
+    {
+        get => CarpeDiem.Core.Rules.AutoCheckIn.GitHubUserOf(_draft?.AutoCheckIn);
+        set => _draft!.AutoCheckIn = string.IsNullOrWhiteSpace(value) ? null : "github:" + value.Trim();
+    }
 
     private string Kind
     {
@@ -243,6 +255,12 @@
         if (_kind == "days" && _days.Count == 0)
         {
             _error = "Pick at least one day.";
+            return;
+        }
+
+        if (_draft.AutoCheckIn is not null && CarpeDiem.Core.Rules.AutoCheckIn.Normalize(_draft.AutoCheckIn) is null)
+        {
+            _error = "That doesn't look like a GitHub username.";
             return;
         }
 
