@@ -80,3 +80,19 @@ public class MoreAutoCheckInTests
         Assert.Null(AutoCheckIn.ProviderOf("strava:1"));
     }
 }
+
+public class HevyTests
+{
+    [Fact]
+    public void Reads_workouts_in_local_time_and_normalizes_the_link()
+    {
+        var montreal = TimeZoneInfo.FindSystemTimeZoneById("America/Toronto");
+        const string json = """{"page":1,"page_count":4,"workouts":[{"start_time":"2026-12-08T03:00:00Z"},{"start_time":"2026-12-06T17:30:00+00:00"},{"title":"no time"}]}""";
+        var (days, oldest, pages) = AutoCheckIn.HevyWorkouts(json, montreal);
+        Assert.Equal("2026-12-06 2026-12-07", string.Join(' ', days.OrderBy(d => d).Select(d => d.ToString("yyyy-MM-dd"))));
+        Assert.Equal(new DateTime(2026, 12, 6, 17, 30, 0, DateTimeKind.Utc), oldest);
+        Assert.Equal(4, pages);
+        Assert.Equal("hevy:account", AutoCheckIn.Normalize("hevy:anything"));
+        Assert.True(AutoCheckIn.ProviderOf("hevy:account")!.NeedsKey);
+    }
+}

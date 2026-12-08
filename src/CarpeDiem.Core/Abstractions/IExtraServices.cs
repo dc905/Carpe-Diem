@@ -83,3 +83,13 @@ public interface IFriendService
 
     Task RemoveAsync(Guid id);
 }
+
+/// <summary>This user's encrypted keys for connected services. The encryption itself happens in the web layer.</summary>
+public interface IIntegrationKeyService
+{
+    Task<bool> HasAsync(string provider);
+
+    Task SetAsync(string provider, string protectedSecret);
+
+    Task RemoveAsync(string provider);
+}

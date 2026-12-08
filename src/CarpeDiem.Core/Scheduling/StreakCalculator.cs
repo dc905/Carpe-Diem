@@ -42,6 +42,7 @@ public static class StreakCalculator
         DateOnly today,
         IEnumerable<DateOnly>? skips = null)
     {
+        today = schedule.Clamp(today); // a finished temporary habit keeps the streak it ended with
         var target = schedule.TimesPerPeriod;
         var perPeriod = new Dictionary<long, int>();
         var total = 0;
@@ -126,7 +127,7 @@ public static class StreakCalculator
             return 0;
         }
 
-        var currentIndex = schedule.PeriodIndex(today);
+        var currentIndex = schedule.PeriodIndex(schedule.Clamp(today));
         return lastCompletedPeriod >= currentIndex - 1 ? cachedStreak : 0;
     }
 }

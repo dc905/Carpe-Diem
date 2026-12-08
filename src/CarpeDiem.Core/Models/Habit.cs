@@ -36,6 +36,15 @@ public sealed class Habit
     /// </summary>
     public string? AutoCheckIn { get; set; }
 
+    /// <summary>
+    /// Last day of a temporary habit ("study every day until exams end"). After it the habit is finished:
+    /// it's no longer due, keeps its final streak, and is listed under Finished.
+    /// </summary>
+    public DateOnly? EndDate { get; set; }
+
+    /// <summary>True once a temporary habit's last day has passed.</summary>
+    public bool IsFinished(DateOnly today) => EndDate is { } end && today > end;
+
     /// <summary>Optional group the habit is listed under, e.g. "Morning" or "Health".</summary>
     public string? Group { get; set; }
 
@@ -67,7 +76,7 @@ public sealed class Habit
     public int TotalCheckIns { get; set; }
 
     [JsonIgnore]
-    public HabitSchedule Schedule => new(Recurrence, StartDate, TimesPerPeriod);
+    public HabitSchedule Schedule => new(Recurrence, StartDate, TimesPerPeriod, EndDate);
 
     /// <summary>Applies freshly computed streak numbers to the cached fields.</summary>
     public void ApplyStats(StreakSummary summary)

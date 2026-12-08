@@ -435,3 +435,38 @@ public sealed class FriendService(IDbContextFactory<AppDbContext> dbFactory, ICu
     private static string? Clean(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim()[..Math.Min(value.Trim().Length, 60)];
 }
+
+public sealed class IntegrationKeyService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser user) : IIntegrationKeyService
+{
+    public async Task<bool> HasAsync(string provider)
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.IntegrationKeys.AnyAsync(k => k.UserId == userId && k.Provider == provider);
+    }
+
+    public async Task SetAsync(string provider, string protectedSecret)
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var key = await db.IntegrationKeys.FirstOrDefaultAsync(k => k.UserId == userId && k.Provider == provider);
+        if (key is null)
+        {
+            db.IntegrationKeys.Add(new IntegrationKey { UserId = userId, Provider = provider, Secret = protectedSecret });
+        }
+        else
+        {
+            key.Secret = protectedSecret;
+            key.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    public async Task RemoveAsync(string provider)
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        await db.IntegrationKeys.Where(k => k.UserId == userId && k.Provider == provider).ExecuteDeleteAsync();
+    }
+}

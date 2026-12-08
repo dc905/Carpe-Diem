@@ -18,8 +18,9 @@ namespace CarpeDiem.Core.Scheduling;
 /// </remarks>
 public sealed class HabitSchedule
 {
-    public HabitSchedule(Recurrence recurrence, DateOnly startDate, int timesPerPeriod = 1)
+    public HabitSchedule(Recurrence recurrence, DateOnly startDate, int timesPerPeriod = 1, DateOnly? endDate = null)
     {
+        EndDate = endDate is { } end && end >= startDate ? end : null;
         var normalized = recurrence.Normalize();
         // Day-specific habits are always weekly; "every 2 weeks on Monday" isn't meaningful for streaks.
         Recurrence = normalized.HasSpecificDays ? normalized with { Interval = 1 } : normalized;
@@ -49,12 +50,18 @@ public sealed class HabitSchedule
 
     public DateOnly StartDate { get; }
 
+    /// <summary>Last day of a temporary habit (e.g. "until the semester ends"), or null if it never ends.</summary>
+    public DateOnly? EndDate { get; }
+
+    /// <summary>The day streaks are measured at: today, or the end date once a temporary habit is over.</summary>
+    public DateOnly Clamp(DateOnly today) => EndDate is { } end && today > end ? end : today;
+
     /// <summary>How many check-ins complete one period (e.g. 3 for "3× per week").</summary>
     public int TimesPerPeriod { get; }
 
     /// <summary>Whether <paramref name="date"/> is a day the habit can be done on.</summary>
     public bool IsScheduled(DateOnly date) =>
-        date >= StartDate && (!Recurrence.HasSpecificDays || Recurrence.Days.Contains(date.DayOfWeek));
+        date >= StartDate && (EndDate is null || date <= EndDate) && (!Recurrence.HasSpecificDays || Recurrence.Days.Contains(date.DayOfWeek));
 
     /// <summary>
     /// Index of the period containing <paramref name="date"/>. For day-specific habits an unscheduled date

@@ -117,6 +117,7 @@ public sealed class HabitService(
             existing.ReminderTime = clean.ReminderTime;
             existing.AutoCheckIn = clean.AutoCheckIn;
             existing.Group = clean.Group;
+            existing.EndDate = clean.EndDate;
             existing.Unit = clean.Unit;
             existing.Step = clean.Step;
 

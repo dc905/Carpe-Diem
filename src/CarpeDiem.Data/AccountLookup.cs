@@ -94,6 +94,13 @@ public sealed class AccountLookup(IDbContextFactory<AppDbContext> dbFactory)
         return rows.Select(r => new AutoHabit(new AccountRef(r.UserId, r.DisplayName, r.TimeZone), r.Id, r.Source)).ToList();
     }
 
+    /// <summary>The (still encrypted) key a user saved for a connected service.</summary>
+    public async Task<string?> IntegrationSecretAsync(string userId, string provider)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.IntegrationKeys.Where(k => k.UserId == userId && k.Provider == provider).Select(k => k.Secret).FirstOrDefaultAsync();
+    }
+
     public async Task<IReadOnlyList<AccountRef>> UsersWithPushAsync()
     {
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -116,6 +123,12 @@ public sealed class AccountLookup(IDbContextFactory<AppDbContext> dbFactory)
     }
 
     /// <summary>Marks a notification as sent. Returns false if it had already been sent (so it's skipped).</summary>
+    public async Task<bool> IsMarkedAsync(string userId, string key)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.SentNotifications.AnyAsync(n => n.UserId == userId && n.Key == key);
+    }
+
     public async Task<bool> TryMarkSentAsync(string userId, string key)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -140,7 +153,8 @@ public sealed class AccountLookup(IDbContextFactory<AppDbContext> dbFactory)
     {
         var cutoff = DateTime.UtcNow - olderThan;
         await using var db = await dbFactory.CreateDbContextAsync();
-        await db.SentNotifications.Where(n => n.SentAt < cutoff).ExecuteDeleteAsync();
+        // "autoinit:" markers record that an integration's history was already imported; they're kept for good.
+        await db.SentNotifications.Where(n => n.SentAt < cutoff && !n.Key.StartsWith("autoinit:")).ExecuteDeleteAsync();
     }
 
     public async Task<string?> GetSecretAsync(string name)

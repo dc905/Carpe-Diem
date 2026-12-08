@@ -12,16 +12,23 @@ public static partial class AutoCheckIn
     public const string GitHub = "github";
     public const string ChessCom = "chesscom";
     public const string LeetCode = "leetcode";
+    public const string Hevy = "hevy";
+
+    /// <summary>What's stored after the colon for services connected with a key instead of a username.</summary>
+    public const string KeyAccount = "account";
 
     /// <param name="Key">Stored before the colon.</param>
     /// <param name="Available">False for integrations that are planned but not built yet.</param>
-    public sealed record Provider(string Key, string Name, string Activity, string Placeholder, bool Available);
+    /// <param name="NeedsKey">Connected with a private API key (kept encrypted, per account) rather than a public username.</param>
+    public sealed record Provider(string Key, string Name, string Activity, string Placeholder, bool Available, bool NeedsKey = false, string? KeyHelp = null);
 
     public static readonly Provider[] Providers =
     [
         new(GitHub, "GitHub", "a push to a public repository", "GitHub username", true),
         new(ChessCom, "Chess.com", "a finished game", "Chess.com username", true),
         new(LeetCode, "LeetCode", "an accepted or attempted submission (beta)", "LeetCode username", true),
+        new(Hevy, "Hevy", "a logged workout", "Hevy API key", true, NeedsKey: true,
+            KeyHelp: "Needs Hevy Pro. Create a key at hevy.com → Settings → Developer."),
         new("strava", "Strava", "a recorded activity", string.Empty, false),
         new("health", "Apple Health", "steps, workouts and sleep", string.Empty, false),
         new("duolingo", "Duolingo", "a lesson", string.Empty, false),
@@ -56,6 +63,7 @@ public static partial class AutoCheckIn
 
         var user = provider.Key switch
         {
+            Hevy => KeyAccount,
             GitHub => GitHubUser(parts[1]),
             ChessCom => SiteUser(parts[1], "chess.com/member/")?.ToLowerInvariant(),
             _ => SiteUser(parts[1], "leetcode.com/u/") ?? SiteUser(parts[1], "leetcode.com/"),
@@ -138,6 +146,32 @@ public static partial class AutoCheckIn
         }
 
         return days;
+    }
+
+    /// <summary>Hevy's workout list (<c>/v1/workouts</c>): local dates with a workout, and the oldest start seen.</summary>
+    public static (IReadOnlySet<DateOnly> Days, DateTime? Oldest, int PageCount) HevyWorkouts(string json, TimeZoneInfo zone)
+    {
+        var days = new HashSet<DateOnly>();
+        DateTime? oldest = null;
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var pages = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("page_count", out var pc) && pc.TryGetInt32(out var n) ? n : 1;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("workouts", out var workouts) || workouts.ValueKind != JsonValueKind.Array)
+        {
+            return (days, null, pages);
+        }
+
+        foreach (var workout in workouts.EnumerateArray())
+        {
+            if (workout.TryGetProperty("start_time", out var start) && start.TryGetDateTime(out var at))
+            {
+                var utc = at.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : at.ToUniversalTime();
+                days.Add(DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, zone)));
+                oldest = oldest is null || utc < oldest ? utc : oldest;
+            }
+        }
+
+        return (days, oldest, pages);
     }
 
     /// <summary>The GitHub username of a habit's automatic check-in, if it has one.</summary>

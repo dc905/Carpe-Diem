@@ -701,6 +701,38 @@ public sealed class ExtraServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Temporary_habits_save_their_end_date()
+    {
+        var study = await Habits().CreateAsync(new Habit { Name = "Study", StartDate = Today, EndDate = Today.AddDays(14) });
+        study.EndDate = Today.AddDays(20);
+        await Habits().UpdateAsync(study);
+        Assert.Equal(Today.AddDays(20), (await Habits().GetAsync(study.Id))!.EndDate);
+    }
+
+    [Fact]
+    public async Task Integration_keys_are_per_account_and_history_markers_survive_pruning()
+    {
+        var keys = new IntegrationKeyService(_db.Factory, _alice);
+        Assert.False(await keys.HasAsync("hevy"));
+        await keys.SetAsync("hevy", "encrypted-1");
+        await keys.SetAsync("hevy", "encrypted-2");
+        Assert.True(await keys.HasAsync("hevy"));
+        Assert.False(await new IntegrationKeyService(_db.Factory, new TestUser("bob")).HasAsync("hevy"));
+
+        var lookup = new AccountLookup(_db.Factory);
+        Assert.Equal("encrypted-2", await lookup.IntegrationSecretAsync("alice", "hevy"));
+
+        Assert.True(await lookup.TryMarkSentAsync("alice", "autoinit:habit:hevy:account"));
+        Assert.True(await lookup.TryMarkSentAsync("alice", "auto:habit:20261201"));
+        await lookup.PruneSentAsync(TimeSpan.FromDays(-1)); // prune everything older than tomorrow
+        Assert.True(await lookup.IsMarkedAsync("alice", "autoinit:habit:hevy:account"));
+        Assert.False(await lookup.IsMarkedAsync("alice", "auto:habit:20261201"));
+
+        await keys.RemoveAsync("hevy");
+        Assert.Null(await lookup.IntegrationSecretAsync("alice", "hevy"));
+    }
+
+    [Fact]
     public async Task Habits_linked_to_github_are_listed_for_automatic_check_ins()
     {
         await Habits().CreateAsync(new Habit { Name = "Code", StartDate = Today, AutoCheckIn = "github:@dc905" });

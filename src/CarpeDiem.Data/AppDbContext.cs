@@ -37,6 +37,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<Friend> Friends => Set<Friend>();
 
+    public DbSet<IntegrationKey> IntegrationKeys => Set<IntegrationKey>();
+
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
     public DbSet<WeeklyReview> WeeklyReviews => Set<WeeklyReview>();
@@ -69,6 +71,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             habit.Property(h => h.Icon).HasMaxLength(16);
             habit.Property(h => h.AutoCheckIn).HasMaxLength(100);
             habit.Property(h => h.Group).HasMaxLength(40);
+            habit.HasIndex(h => new { h.UserId, h.EndDate });
             habit.Property(h => h.Unit).HasMaxLength(16);
             habit.Property(h => h.Step).HasDefaultValue(1);
             habit.Property(h => h.Color).HasMaxLength(16);
@@ -172,6 +175,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             prefs.HasIndex(p => p.CalendarFeedToken).IsUnique();
             prefs.HasIndex(p => p.ShareToken).IsUnique();
             prefs.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<IntegrationKey>(key =>
+        {
+            key.ToTable("integration_keys");
+            key.HasKey(k => new { k.UserId, k.Provider });
+            key.Property(k => k.Provider).HasMaxLength(32);
+            key.Property(k => k.Secret).HasMaxLength(4000).IsRequired();
+            key.HasOne<AppUser>().WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<Friend>(friend =>

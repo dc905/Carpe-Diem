@@ -17,6 +17,7 @@ public static class HabitRules
         habit.Icon = string.IsNullOrWhiteSpace(habit.Icon) ? "✨" : habit.Icon.Trim();
         habit.Recurrence = habit.Recurrence.Normalize() with { FromCompletion = false };
         habit.AutoCheckIn = AutoCheckIn.Normalize(habit.AutoCheckIn);
+        habit.EndDate = habit.EndDate is { } end && end < habit.StartDate ? habit.StartDate : habit.EndDate;
         habit.Group = string.IsNullOrWhiteSpace(habit.Group) ? null : habit.Group.Trim()[..Math.Min(habit.Group.Trim().Length, 40)];
         habit.Unit = string.IsNullOrWhiteSpace(habit.Unit) || habit.Unit.Trim() == "times" ? null : habit.Unit.Trim()[..Math.Min(habit.Unit.Trim().Length, 16)];
         habit.Color = System.Text.RegularExpressions.Regex.IsMatch(habit.Color ?? string.Empty, "^#[0-9a-fA-F]{6}$") ? habit.Color!.ToLowerInvariant() : "#e2673a";
@@ -48,6 +49,32 @@ public static class HabitRules
 
         var skipped = done < schedule.TimesPerPeriod && (skips?.Any(d => period.Contains(d) && d <= today) ?? false);
         return new HabitStatus(habit.EffectiveStreak(today), done, schedule.TimesPerPeriod, schedule.IsScheduled(today), period, skipped);
+    }
+
+    /// <summary>
+    /// How a habit done over several days ("3× per week", "150 min per week") is going within its period.
+    /// </summary>
+    /// <param name="Flexible">The habit can be done on any day of a period longer than a day.</param>
+    /// <param name="Remaining">What's still needed this period, in stored units.</param>
+    /// <param name="DaysLeft">Days left in the period, today included.</param>
+    /// <param name="Urgent">It has to happen today, or the period (and the streak) is lost.</param>
+    public sealed record Pace(bool Flexible, int Remaining, int DaysLeft, bool Urgent);
+
+    public static Pace PaceOf(Habit habit, HabitStatus status, DateOnly day)
+    {
+        var period = status.Period;
+        var flexible = !habit.Recurrence.HasSpecificDays && period.Days > 1;
+        var end = habit.EndDate is { } last && last < period.End ? last : period.End;
+        var daysLeft = Math.Max(0, end.DayNumber - day.DayNumber + 1);
+        var remaining = Math.Max(0, status.Target - status.Done);
+        if (!flexible || remaining == 0 || status.Skipped || daysLeft == 0)
+        {
+            return new Pace(flexible, remaining, daysLeft, false);
+        }
+
+        // Plain habits: urgent when there are as many check-ins left as days. Measured ones: on the last day.
+        var urgent = habit.Unit is null ? remaining >= daysLeft : daysLeft == 1;
+        return new Pace(true, remaining, daysLeft, urgent);
     }
 
     /// <summary>The earliest date whose check-ins are needed to build <see cref="Status"/> and the 7-day strip.</summary>

@@ -187,3 +187,16 @@ public sealed class Friend
 
     public DateTime AddedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>A private key for a connected service (e.g. Hevy), stored encrypted. Never shown again after saving.</summary>
+public sealed class IntegrationKey
+{
+    public string UserId { get; set; } = string.Empty;
+
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The key, encrypted with the app's data-protection keys.</summary>
+    public string Secret { get; set; } = string.Empty;
+
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
