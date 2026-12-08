@@ -103,3 +103,54 @@ if ("serviceWorker" in navigator) {
     window.addEventListener("pageshow", resume);
     window.addEventListener("online", resume);
 })();
+
+// Folded habit groups, remembered per device.
+Object.assign(window.carpe, {
+    foldedGroups() {
+        try {
+            const value = JSON.parse(localStorage.getItem("carpe.folded") || "[]");
+            return Array.isArray(value) ? value : [];
+        } catch { return []; }
+    },
+    setFoldedGroups(names) {
+        try { localStorage.setItem("carpe.folded", JSON.stringify(names)); } catch { }
+    },
+});
+
+// Drag-and-drop reordering on the Habits page (SortableJS). Groups move as a block; habits can move between groups.
+(() => {
+    let sortables = [];
+
+    function layout(board) {
+        return [...board.querySelectorAll(":scope > .reorder-group")].map(group => ({
+            name: group.dataset.group || null,
+            ids: [...group.querySelectorAll(".reorder-item")].map(item => item.dataset.id),
+        }));
+    }
+
+    // Blazor owns the DOM: read the new layout, put the element back where it was, and let Blazor re-render.
+    function finish(board, dotnet) {
+        return (evt) => {
+            const result = layout(board);
+            const { item, from, oldIndex } = evt;
+            item.remove();
+            from.insertBefore(item, from.children[oldIndex] || null);
+            dotnet.invokeMethodAsync("ApplyOrder", result);
+        };
+    }
+
+    Object.assign(window.carpe, {
+        initReorder(board, dotnet) {
+            window.carpe.destroyReorder();
+            if (!window.Sortable || !board) return;
+            const options = { animation: 160, ghostClass: "drag-ghost", chosenClass: "drag-chosen", delay: 120, delayOnTouchOnly: true, onEnd: finish(board, dotnet) };
+            sortables.push(Sortable.create(board, { ...options, handle: ".group-handle", draggable: ".reorder-group.movable" }));
+            board.querySelectorAll(".reorder-list").forEach(list =>
+                sortables.push(Sortable.create(list, { ...options, group: "habits", handle: ".item-handle", draggable: ".reorder-item" })));
+        },
+        destroyReorder() {
+            sortables.forEach(s => s.destroy());
+            sortables = [];
+        },
+    });
+})();

@@ -27,6 +27,7 @@
     <div id="blazor-error-ui">
         Something went wrong. <a href="" class="reload">Reload</a>
     </div>
+    <script src="lib/sortable.min.js"></script>
     <script src="_framework/blazor.web.js"></script>
     <script src="@Assets("app.js")"></script>
 </body>
@@ -40,5 +41,5 @@
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/share") ? null : InteractiveServer;
 
-    private static string Assets(string path) => path + "?v=5";
+    private static string Assets(string path) => path + "?v=6";
 }
