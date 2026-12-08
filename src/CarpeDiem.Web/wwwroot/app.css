@@ -645,3 +645,25 @@ p.center { margin-top: 28px; }
 .share-day.done { background: var(--habit); color: #fff; }
 .share-day.skip { background: repeating-linear-gradient(45deg, var(--field), var(--field) 3px, var(--line) 3px, var(--line) 6px); }
 .share-streak { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* -------------------------------------------------------------- reconnect */
+/* When the phone pauses the app, the live connection drops. Instead of Blazor's grey overlay,
+   show a small pill, and only if reconnecting takes more than a moment. */
+
+.reconnect { display: none; }
+.reconnect.components-reconnect-show,
+.reconnect.components-reconnect-retrying,
+.reconnect.components-reconnect-failed,
+.reconnect.components-reconnect-rejected {
+    display: flex; align-items: center; gap: 8px;
+    position: fixed; z-index: 1000; left: 50%; top: calc(env(safe-area-inset-top) + 12px);
+    transform: translateX(-50%);
+    padding: 8px 14px 8px 12px; border-radius: 999px;
+    background: var(--ink); color: var(--surface); font-size: 0.85rem; font-weight: 600;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    opacity: 0; animation: reconnect-in 0.2s ease 0.8s forwards;
+    pointer-events: none;
+}
+.reconnect-spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: reconnect-spin 0.7s linear infinite; }
+@keyframes reconnect-in { to { opacity: 1; } }
+@keyframes reconnect-spin { to { transform: rotate(360deg); } }

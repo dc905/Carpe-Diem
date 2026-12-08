@@ -77,3 +77,29 @@ window.carpe = {
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => { }));
 }
+
+// Coming back to the app: reconnect right away instead of waiting for the next retry,
+// and if the server no longer remembers this tab (it restarted or slept), quietly reload.
+(() => {
+    const modal = document.getElementById("components-reconnect-modal");
+    if (!modal) return;
+    let reloading = false;
+    const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
+    const isDown = () => modal.classList.contains("components-reconnect-show") || modal.classList.contains("components-reconnect-retrying");
+
+    new MutationObserver(() => {
+        if (modal.classList.contains("components-reconnect-failed") || modal.classList.contains("components-reconnect-rejected")) reload();
+    }).observe(modal, { attributes: true, attributeFilter: ["class"] });
+
+    const resume = async () => {
+        if (document.visibilityState !== "visible" || !isDown() || !window.Blazor?.reconnect) return;
+        try {
+            if (!(await Blazor.reconnect())) reload();
+        } catch {
+            reload();
+        }
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
+})();
