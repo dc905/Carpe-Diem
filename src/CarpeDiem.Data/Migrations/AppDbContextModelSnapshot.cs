@@ -187,6 +187,10 @@ namespace CarpeDiem.Data.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<string>("Group")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Icon")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -217,11 +221,20 @@ namespace CarpeDiem.Data.Migrations
                     b.Property<DateOnly>("StartDate")
                         .HasColumnType("date");
 
+                    b.Property<int>("Step")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<int>("TimesPerPeriod")
                         .HasColumnType("integer");
 
                     b.Property<int>("TotalCheckIns")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<string>("UserId")
                         .IsRequired()
