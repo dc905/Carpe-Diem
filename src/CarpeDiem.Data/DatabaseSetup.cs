@@ -22,6 +22,7 @@ public static class DatabaseSetup
         services.AddScoped<IFocusService, FocusService>();
         services.AddScoped<IPreferencesService, PreferencesService>();
         services.AddScoped<IApiTokenService, ApiTokenService>();
+        services.AddScoped<IFriendService, FriendService>();
         services.AddScoped<IPushSubscriptionService, PushSubscriptionService>();
         services.AddScoped<IWeeklyReviewStore, WeeklyReviewStore>();
         services.AddSingleton<AccountLookup>();

@@ -24,6 +24,9 @@ public sealed class AppSecret
 /// <summary>A user found from a token, with what's needed to act on their behalf.</summary>
 public sealed record AccountRef(string UserId, string? DisplayName, string? TimeZone);
 
+/// <summary>A habit that checks itself in from another service.</summary>
+public sealed record AutoHabit(AccountRef Account, Guid HabitId, string Source);
+
 /// <summary>
 /// Lookups that happen before anyone is signed in: API tokens (browser extension), the calendar feed,
 /// the public share page and the reminder job. Everything after the lookup goes through the normal
@@ -81,6 +84,16 @@ public sealed class AccountLookup(IDbContextFactory<AppDbContext> dbFactory)
     }
 
     /// <summary>Everyone who can receive push notifications.</summary>
+    public async Task<IReadOnlyList<AutoHabit>> AutoCheckInHabitsAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var rows = await db.Habits.AsNoTracking()
+            .Where(h => h.AutoCheckIn != null && !h.IsArchived)
+            .Join(db.Users, h => h.UserId, u => u.Id, (h, u) => new { h.Id, Source = h.AutoCheckIn!, UserId = u.Id, u.DisplayName, u.TimeZone })
+            .ToListAsync();
+        return rows.Select(r => new AutoHabit(new AccountRef(r.UserId, r.DisplayName, r.TimeZone), r.Id, r.Source)).ToList();
+    }
+
     public async Task<IReadOnlyList<AccountRef>> UsersWithPushAsync()
     {
         await using var db = await dbFactory.CreateDbContextAsync();

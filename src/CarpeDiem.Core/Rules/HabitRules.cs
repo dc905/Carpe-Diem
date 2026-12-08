@@ -15,6 +15,7 @@ public static class HabitRules
         habit.Description = string.IsNullOrWhiteSpace(habit.Description) ? null : habit.Description.Trim();
         habit.Icon = string.IsNullOrWhiteSpace(habit.Icon) ? "✨" : habit.Icon.Trim();
         habit.Recurrence = habit.Recurrence.Normalize() with { FromCompletion = false };
+        habit.AutoCheckIn = AutoCheckIn.Normalize(habit.AutoCheckIn);
         habit.TimesPerPeriod = habit.Recurrence.HasSpecificDays ? 1 : Math.Clamp(habit.TimesPerPeriod, 1, MaxCheckInsPerDay);
         return habit;
     }

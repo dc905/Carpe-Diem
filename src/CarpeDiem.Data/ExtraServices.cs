@@ -174,8 +174,21 @@ public sealed class PreferencesService(IDbContextFactory<AppDbContext> dbFactory
     {
         var userId = user.UserId;
         await using var db = await dbFactory.CreateDbContextAsync();
-        return await db.Preferences.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId)
+        var prefs = await db.Preferences.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId)
             ?? new UserPreferences { UserId = userId };
+        return MigrateCalendars(prefs);
+    }
+
+    /// <summary>Accounts from before multiple calendars had one link; present it as the first calendar.</summary>
+    public static UserPreferences MigrateCalendars(UserPreferences prefs)
+    {
+        if (prefs.Calendars.Count == 0 && !string.IsNullOrWhiteSpace(prefs.ExternalCalendarUrl))
+        {
+            prefs.Calendars = [new CalendarLink("Calendar", prefs.ExternalCalendarUrl, CalendarLink.Palette[0])];
+        }
+
+        prefs.ExternalCalendarUrl = null;
+        return prefs;
     }
 
     public Task SaveAsync(UserPreferences preferences) => UpdateAsync(p =>
@@ -189,12 +202,23 @@ public sealed class PreferencesService(IDbContextFactory<AppDbContext> dbFactory
             .Take(100)
             .ToList();
         p.UnlockHabitIds = preferences.UnlockHabitIds.Distinct().ToList();
-        p.ExternalCalendarUrl = Clean(preferences.ExternalCalendarUrl, 2000);
+        p.ExternalCalendarUrl = null;
+        p.Calendars = CleanCalendars(preferences.Calendars);
         p.SharedHabitIds = preferences.SharedHabitIds.Distinct().ToList();
         p.TaskReminderLeadMinutes = Math.Clamp(preferences.TaskReminderLeadMinutes, 0, 24 * 60);
         p.MorningBriefTime = preferences.MorningBriefTime;
         p.EveningCheckInTime = preferences.EveningCheckInTime;
     });
+
+    public static List<CalendarLink> CleanCalendars(IEnumerable<CalendarLink> calendars) => calendars
+        .Where(c => !string.IsNullOrWhiteSpace(c.Url))
+        .Select((c, i) => new CalendarLink(
+            Clean(c.Name, 40) ?? "Calendar",
+            c.Url.Trim()[..Math.Min(c.Url.Trim().Length, 2000)],
+            System.Text.RegularExpressions.Regex.IsMatch(c.Color ?? string.Empty, "^#[0-9a-fA-F]{6}$") ? c.Color! : CalendarLink.Palette[i % CalendarLink.Palette.Length]))
+        .DistinctBy(c => c.Url, StringComparer.OrdinalIgnoreCase)
+        .Take(CalendarLink.MaxCount)
+        .ToList();
 
     public async Task<string> ResetCalendarTokenAsync()
     {
@@ -360,4 +384,54 @@ public sealed class WeeklyReviewStore(IDbContextFactory<AppDbContext> dbFactory,
 
         await db.SaveChangesAsync();
     }
+}
+
+public sealed class FriendService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser user) : IFriendService
+{
+    public async Task<IReadOnlyList<Friend>> ListAsync()
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.Friends.AsNoTracking().Where(f => f.UserId == userId).OrderBy(f => f.AddedAt).ToListAsync();
+    }
+
+    public async Task<Friend?> AddAsync(string shareToken, string? nickname)
+    {
+        var token = CarpeDiem.Core.Rules.ShareLink.TokenFrom(shareToken);
+        var userId = user.UserId;
+        if (token is null)
+        {
+            return null;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+        if (await db.Friends.CountAsync(f => f.UserId == userId) >= Friend.MaxCount ||
+            await db.Friends.AnyAsync(f => f.UserId == userId && f.ShareToken == token))
+        {
+            return null;
+        }
+
+        var friend = new Friend { UserId = userId, ShareToken = token, Nickname = Clean(nickname) };
+        db.Friends.Add(friend);
+        await db.SaveChangesAsync();
+        return friend;
+    }
+
+    public async Task RenameAsync(Guid id, string? nickname)
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        await db.Friends.Where(f => f.Id == id && f.UserId == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(f => f.Nickname, Clean(nickname)));
+    }
+
+    public async Task RemoveAsync(Guid id)
+    {
+        var userId = user.UserId;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        await db.Friends.Where(f => f.Id == id && f.UserId == userId).ExecuteDeleteAsync();
+    }
+
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim()[..Math.Min(value.Trim().Length, 60)];
 }

@@ -620,6 +620,63 @@ public sealed class ExtraServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Calendars_are_saved_cleaned_and_migrated_from_the_old_single_link()
+    {
+        await using (var db = await _db.Factory.CreateDbContextAsync())
+        {
+            db.Preferences.Add(new UserPreferences { UserId = "alice", ExternalCalendarUrl = "https://example.com/old.ics" });
+            await db.SaveChangesAsync();
+        }
+
+        var prefs = new PreferencesService(_db.Factory, _alice, _db.Hub);
+        var settings = await prefs.GetAsync();
+        var migrated = Assert.Single(settings.Calendars);
+        Assert.Equal("https://example.com/old.ics", migrated.Url);
+
+        settings.Calendars.Add(new CalendarLink("  Moodle  ", "https://moodle.example.com/export.ics", "not a colour"));
+        settings.Calendars.Add(new CalendarLink("Duplicate", "https://EXAMPLE.com/old.ics", "#123456"));
+        settings.Calendars.Add(new CalendarLink("Empty", "  ", "#123456"));
+        await prefs.SaveAsync(settings);
+
+        var saved = (await prefs.GetAsync()).Calendars;
+        Assert.Equal(new[] { "Calendar", "Moodle" }, saved.Select(c => c.Name));
+        Assert.Matches("^#[0-9a-f]{6}$", saved[1].Color);
+    }
+
+    [Fact]
+    public async Task Friends_are_added_once_and_stay_private_to_their_owner()
+    {
+        var bobPrefs = new PreferencesService(_db.Factory, new TestUser("bob"), _db.Hub);
+        var bobLink = await bobPrefs.SetSharingAsync(true);
+        var friends = new FriendService(_db.Factory, _alice);
+
+        Assert.Null(await friends.AddAsync("not a link", null));
+        Assert.NotNull(await friends.AddAsync($"https://site.example/share/{bobLink}", null));
+        Assert.Null(await friends.AddAsync(bobLink!, "Bobby")); // already there
+
+        var bob = Assert.Single(await friends.ListAsync());
+        await friends.RenameAsync(bob.Id, "  Bobby  ");
+        Assert.Equal("Bobby", (await friends.ListAsync())[0].Nickname);
+        Assert.Empty(await new FriendService(_db.Factory, new TestUser("bob")).ListAsync());
+
+        await new FriendService(_db.Factory, new TestUser("bob")).RemoveAsync(bob.Id); // not bob's to remove
+        Assert.Single(await friends.ListAsync());
+        await friends.RemoveAsync(bob.Id);
+        Assert.Empty(await friends.ListAsync());
+    }
+
+    [Fact]
+    public async Task Habits_linked_to_github_are_listed_for_automatic_check_ins()
+    {
+        await Habits().CreateAsync(new Habit { Name = "Code", StartDate = Today, AutoCheckIn = "github:@dc905" });
+        await Habits().CreateAsync(new Habit { Name = "Gym", StartDate = Today });
+
+        var auto = Assert.Single(await new AccountLookup(_db.Factory).AutoCheckInHabitsAsync());
+        Assert.Equal("github:dc905", auto.Source);
+        Assert.Equal("alice", auto.Account.UserId);
+    }
+
+    [Fact]
     public async Task Api_tokens_are_stored_hashed_and_can_be_revoked()
     {
         var tokens = new ApiTokenService(_db.Factory, _alice);

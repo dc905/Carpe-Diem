@@ -70,3 +70,16 @@ public interface IWeeklyReviewStore
 
     Task SaveAsync(DateOnly weekStart, string text);
 }
+
+/// <summary>The people this user follows.</summary>
+public interface IFriendService
+{
+    Task<IReadOnlyList<Friend>> ListAsync();
+
+    /// <summary>Adds a friend from a share link or token. Returns null if it's already there or the limit is reached.</summary>
+    Task<Friend?> AddAsync(string shareToken, string? nickname);
+
+    Task RenameAsync(Guid id, string? nickname);
+
+    Task RemoveAsync(Guid id);
+}

@@ -30,6 +30,12 @@ public sealed class Habit
     /// <summary>Send a reminder at this time on scheduled days if the habit isn't done yet.</summary>
     public TimeOnly? ReminderTime { get; set; }
 
+    /// <summary>
+    /// Checks the habit in automatically from another service, e.g. <c>github:dc905</c> (a push to GitHub that day).
+    /// See <see cref="Rules.AutoCheckIn"/>.
+    /// </summary>
+    public string? AutoCheckIn { get; set; }
+
     public bool IsArchived { get; set; }
 
     public int Order { get; set; }

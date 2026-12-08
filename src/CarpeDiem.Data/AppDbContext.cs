@@ -35,6 +35,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
 
+    public DbSet<Friend> Friends => Set<Friend>();
+
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
     public DbSet<WeeklyReview> WeeklyReviews => Set<WeeklyReview>();
@@ -65,6 +67,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             habit.Property(h => h.Name).HasMaxLength(200).IsRequired();
             habit.Property(h => h.Description).HasMaxLength(2000);
             habit.Property(h => h.Icon).HasMaxLength(16);
+            habit.Property(h => h.AutoCheckIn).HasMaxLength(100);
             habit.Property(h => h.Color).HasMaxLength(16);
             habit.Property(h => h.Recurrence).HasConversion(recurrence).HasMaxLength(64);
             habit.HasIndex(h => new { h.UserId, h.IsArchived, h.Order });
@@ -155,9 +158,28 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             prefs.Property(p => p.CalendarFeedToken).HasMaxLength(64);
             prefs.Property(p => p.ShareToken).HasMaxLength(64);
             prefs.Property(p => p.ExternalCalendarUrl).HasMaxLength(2000);
+            prefs.Property(p => p.Calendars).HasConversion(
+                v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                v => string.IsNullOrEmpty(v) ? new List<CalendarLink>() : System.Text.Json.JsonSerializer.Deserialize<List<CalendarLink>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<CalendarLink>(),
+                new ValueComparer<List<CalendarLink>>(
+                    (a, b) => a!.SequenceEqual(b!),
+                    v => v.Aggregate(0, (h, c) => HashCode.Combine(h, c.GetHashCode())),
+                    v => v.ToList()))
+                .HasMaxLength(20000);
             prefs.HasIndex(p => p.CalendarFeedToken).IsUnique();
             prefs.HasIndex(p => p.ShareToken).IsUnique();
             prefs.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<Friend>(friend =>
+        {
+            friend.ToTable("friends");
+            friend.HasKey(f => f.Id);
+            friend.Property(f => f.UserId).IsRequired();
+            friend.Property(f => f.ShareToken).HasMaxLength(64).IsRequired();
+            friend.Property(f => f.Nickname).HasMaxLength(60);
+            friend.HasIndex(f => new { f.UserId, f.ShareToken }).IsUnique();
+            friend.HasOne<AppUser>().WithMany().HasForeignKey(f => f.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<ApiToken>(token =>

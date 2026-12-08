@@ -4,7 +4,7 @@ using System.Text;
 namespace CarpeDiem.Core.Calendar;
 
 /// <summary>An event on an external calendar, in the user's local time.</summary>
-public sealed record CalendarEvent(string Title, DateTime Start, DateTime End, bool AllDay, string? Location)
+public sealed record CalendarEvent(string Title, DateTime Start, DateTime End, bool AllDay, string? Location, string? Source = null, string? Color = null)
 {
     public DateOnly Date => DateOnly.FromDateTime(Start);
 }

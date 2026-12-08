@@ -76,8 +76,11 @@ public sealed class UserPreferences
     /// <summary>Secret token for the private calendar feed of your tasks.</summary>
     public string? CalendarFeedToken { get; set; }
 
-    /// <summary>An external calendar (iCal link) shown alongside your tasks, e.g. classes and shifts.</summary>
+    /// <summary>Legacy single calendar link. Moved into <see cref="Calendars"/> on first read.</summary>
     public string? ExternalCalendarUrl { get; set; }
+
+    /// <summary>External calendars (iCal links) shown alongside your tasks, e.g. classes, shifts and Moodle deadlines.</summary>
+    public List<CalendarLink> Calendars { get; set; } = [];
 
     // Sharing ---------------------------------------------------------------
 
@@ -103,6 +106,7 @@ public sealed class UserPreferences
         copy.BlockedSites = [.. BlockedSites];
         copy.UnlockHabitIds = [.. UnlockHabitIds];
         copy.SharedHabitIds = [.. SharedHabitIds];
+        copy.Calendars = [.. Calendars];
         return copy;
     }
 }
@@ -156,4 +160,30 @@ public sealed class WeeklyReview
     public string Text { get; set; } = string.Empty;
 
     public DateTime GeneratedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>An external calendar subscription: a display name, its iCal link and the colour of its events.</summary>
+public sealed record CalendarLink(string Name, string Url, string Color)
+{
+    public const int MaxCount = 8;
+
+    public static readonly string[] Palette = ["#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#0891b2", "#dc2626", "#4b5563"];
+}
+
+/// <summary>Someone whose shared streaks you follow, added with their share link.</summary>
+public sealed class Friend
+{
+    public const int MaxCount = 30;
+
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>The token from their share link. If they make a new link or stop sharing, it stops working.</summary>
+    public string ShareToken { get; set; } = string.Empty;
+
+    /// <summary>What you call them; defaults to their display name.</summary>
+    public string? Nickname { get; set; }
+
+    public DateTime AddedAt { get; set; } = DateTime.UtcNow;
 }
