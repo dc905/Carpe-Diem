@@ -13,7 +13,7 @@
     <div class="header-actions">
         @if (_active.Count > 1)
         {
-            <button class="btn @(_reordering ? "primary" : null)" @onclick="() => _reordering = !_reordering">
+            <button class="btn @(_reordering ? "primary" : null)" @onclick="ToggleReorder">
                 <Icon Name="@(_reordering ? "check" : "grip")" Size="16" /> @(_reordering ? "Done" : "Reorder")
             </button>
         }
@@ -32,19 +32,30 @@
 <section class="card">
     @if (_reordering)
     {
-        <div class="rows">
-            @for (var i = 0; i < _active.Count; i++)
+        <p class="card-text small reorder-hint">Drag habits by <Icon Name="grip" Size="14" /> to reorder them or move them to another group. Drag a group by its heading to move it with everything in it.</p>
+        <div class="reorder-board" @ref="_board">
+            @foreach (var (group, habits) in ReorderGroups)
             {
-                var index = i;
-                var habit = _active[i].Habit;
-                <div class="link-row reorder-row" @key="habit.Id">
-                    <span class="link-row-icon"><HabitIcon Value="@habit.Icon" Size="18" /></span>
-                    <span class="link-row-text">@habit.Name@if (habit.Group is not null)
+                <div class="reorder-group @(group is null ? null : "movable")" data-group="@group" @key="@($"g:{group}")">
+                    <div class="reorder-group-head @(group is null ? null : "group-handle")">
+                        @if (group is not null)
                         {
-                            <span class="muted"> · @habit.Group</span>
-                        }</span>
-                    <button class="icon-btn" disabled="@(index == 0 || _saving)" @onclick="() => Move(index, -1)" aria-label="Move @habit.Name up"><Icon Name="arrow-up" /></button>
-                    <button class="icon-btn" disabled="@(index == _active.Count - 1 || _saving)" @onclick="() => Move(index, 1)" aria-label="Move @habit.Name down"><Icon Name="arrow-down" /></button>
+                            <Icon Name="grip" Size="16" />
+                        }
+                        <span>@(group ?? "No group")</span>
+                        <span class="muted">@habits.Count</span>
+                    </div>
+                    <div class="reorder-list" data-group="@group">
+                        @foreach (var overview in habits)
+                        {
+                            var habit = overview.Habit;
+                            <div class="reorder-item" data-id="@habit.Id" style="--habit:@habit.Color" @key="habit.Id">
+                                <span class="item-handle" aria-hidden="true"><Icon Name="grip" Size="18" /></span>
+                                <span class="habit-tile small"><HabitIcon Value="@habit.Icon" Size="16" /></span>
+                                <span class="link-row-text">@habit.Name</span>
+                            </div>
+                        }
+                    </div>
                 </div>
             }
         </div>
@@ -57,21 +68,32 @@
     }
     else
     {
-        @foreach (var (group, habits) in HabitGroups.Split(_active))
+        <HabitGroupList Habits="_active" Day="Today" ShowWeek />
+    }
+</section>
+
+@if (!_reordering && _finished.Count > 0)
+{
+    <section class="card subtle">
+        <button class="card-head as-button" @onclick="() => _showFinished = !_showFinished" aria-expanded="@_showFinished">
+            <h2>Finished</h2>
+            <span class="muted">@_finished.Count <Icon Name="chevron-right" Size="16" Class="@(_showFinished ? "rotate" : null)" /></span>
+        </button>
+        @if (_showFinished)
         {
-            @if (group is not null)
-            {
-                <h3 class="group-title">@group <span class="muted">@habits.Count</span></h3>
-            }
             <div class="rows">
-                @foreach (var overview in habits)
+                @foreach (var habit in _finished)
                 {
-                    <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Today" ShowWeek />
+                    <a class="link-row" href="@($"habits/{habit.Id}")" style="--habit:@habit.Color">
+                        <span class="habit-tile small"><HabitIcon Value="@habit.Icon" Size="16" /></span>
+                        <span class="link-row-text">@habit.Name</span>
+                        <span class="muted">Ended @Format.Short(habit.EndDate!.Value) · best streak @habit.BestStreak</span>
+                    </a>
                 }
             </div>
         }
-    }
-</section>
+    </section>
+}
 
 @if (_archived.Count > 0)
 {
@@ -99,36 +121,98 @@
 @code {
     private IReadOnlyList<HabitOverview> _active = [];
     private IReadOnlyList<Habit> _archived = [];
+    private IReadOnlyList<Habit> _finished = [];
     private bool _showArchived;
+    private bool _showFinished;
     private bool _reordering;
-    private bool _saving;
+    private bool _boardReady;
+    private ElementReference _board;
+    private DotNetObjectReference<HabitsPage>? _self;
 
-    private async Task Move(int index, int direction)
+    /// <summary>Ungrouped habits first, then every group, each with its habits in order.</summary>
+    private IReadOnlyList<(string? Name, IReadOnlyList<HabitOverview> Habits)> ReorderGroups
     {
-        var list = _active.ToList();
-        var target = index + direction;
-        if (target < 0 || target >= list.Count)
+        get
         {
-            return;
-        }
+            var groups = HabitGroups.Split(_active).ToList();
+            if (groups.Count == 0 || groups[0].Name is not null)
+            {
+                groups.Insert(0, (null, []));
+            }
 
-        (list[index], list[target]) = (list[target], list[index]);
-        _active = list; // move instantly, save in the background of the click
-        _saving = true;
-        try
-        {
-            await Habits.ReorderAsync(list.Select(h => h.Habit.Id).ToList());
-        }
-        finally
-        {
-            _saving = false;
+            return groups;
         }
     }
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
 
     protected override async Task LoadAsync()
     {
         var all = await Habits.GetOverviewAsync(Today, includeArchived: true);
-        _active = all.Where(h => !h.Habit.IsArchived).ToList();
+        _active = all.Where(h => !h.Habit.IsArchived && !h.Habit.IsFinished(Today)).ToList();
+        _finished = all.Where(h => !h.Habit.IsArchived && h.Habit.IsFinished(Today)).Select(h => h.Habit).OrderByDescending(h => h.EndDate).ToList();
         _archived = all.Where(h => h.Habit.IsArchived).Select(h => h.Habit).ToList();
+    }
+
+    private async Task ToggleReorder()
+    {
+        _reordering = !_reordering;
+        if (!_reordering && _boardReady)
+        {
+            await JS.InvokeVoidAsync("carpe.destroyReorder");
+            _boardReady = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_reordering && !_boardReady)
+        {
+            _boardReady = true;
+            _self ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("carpe.initReorder", _board, _self);
+        }
+    }
+
+    public sealed record GroupOrder(string? Name, string[] Ids);
+
+    /// <summary>Called after a drop with the new layout: saves group changes, then the order of every habit.</summary>
+    [JSInvokable]
+    public async Task ApplyOrder(GroupOrder[] layout)
+    {
+        var byId = _active.ToDictionary(h => h.Habit.Id, h => h.Habit);
+        var order = new List<Guid>();
+        foreach (var group in layout)
+        {
+            var name = string.IsNullOrWhiteSpace(group.Name) ? null : group.Name;
+            foreach (var id in group.Ids.Select(Guid.Parse))
+            {
+                if (!byId.TryGetValue(id, out var habit))
+                {
+                    continue;
+                }
+
+                order.Add(id);
+                if (!string.Equals(habit.Group, name, StringComparison.Ordinal))
+                {
+                    var changed = habit.Clone();
+                    changed.Group = name;
+                    await Habits.UpdateAsync(changed);
+                }
+            }
+        }
+
+        // Archived and finished habits keep their place after the active ones.
+        order.AddRange(_finished.Select(h => h.Id).Concat(_archived.Select(h => h.Id)).Where(id => !order.Contains(id)));
+        await Habits.ReorderAsync(order);
+        await LoadAsync();
+        _boardReady = false; // re-attach drag handles to the re-rendered lists
+        StateHasChanged();
+    }
+
+    public override void Dispose()
+    {
+        _self?.Dispose();
+        base.Dispose();
     }
 }
