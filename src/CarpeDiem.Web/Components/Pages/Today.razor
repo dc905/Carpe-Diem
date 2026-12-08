@@ -96,7 +96,7 @@
         <h2>Habits</h2>
         <a class="card-link" href="habits">See all</a>
     </div>
-    @if (Loaded && _habits.Count == 0)
+    @if (Loaded && _habits.Count == 0 && _flexible.Count == 0)
     {
         <div class="empty-block">
             <p>No habits yet. Switch the bar above to <strong>Habit</strong> and try <code>Read 20 min every day</code>.</p>
@@ -105,14 +105,15 @@
     }
     else
     {
-        @foreach (var (group, habits) in HabitGroups.Split(_habits))
+        <HabitGroupList Habits="_habits" Day="Day" />
+        @if (_flexible.Count > 0)
         {
-            @if (group is not null)
-            {
-                <h3 class="group-title">@group <span class="muted">@habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete)/@habits.Count(h => h.Status.IsDueToday)</span></h3>
-            }
-            <div class="rows">
-                @foreach (var overview in habits)
+            <div class="flex-head">
+                <h3>Any day this @FlexiblePeriod</h3>
+                <span class="muted">Shows up above when it can't wait</span>
+            </div>
+            <div class="rows habit-cards">
+                @foreach (var overview in _flexible)
                 {
                     <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Day" />
                 }
@@ -153,6 +154,11 @@
     [SupplyParameterFromQuery(Name = "day")] public string? DayParam { get; set; }
 
     private IReadOnlyList<HabitOverview> _habits = [];
+
+    /// <summary>"3× per week" and similar habits that don't need doing today (yet).</summary>
+    private IReadOnlyList<HabitOverview> _flexible = [];
+
+    private string FlexiblePeriod => _flexible.All(h => h.Status.Period.Days <= 7) ? "week" : _flexible.All(h => h.Status.Period.Days > 7) ? "month" : "week or month";
     private IReadOnlyList<(DateOnly Date, double Ratio)> _week = [];
 
     /// <summary>The day being shown: today, or a past day picked with the arrows or the week strip.</summary>
@@ -188,13 +194,19 @@
     protected override async Task LoadAsync()
     {
         var overview = await Habits.GetOverviewAsync(Day);
-        _habits = overview
-            .OrderBy(h => !h.Status.IsDueToday)   // rest days last
-            .ThenBy(h => h.Status.IsComplete)     // finished ones sink
+        var current = overview.Where(h => !h.Habit.IsFinished(Day)).ToList();
+
+        // Flexible habits (3× per week…) only join the main list when they can't wait any longer, or got done today.
+        bool Waiting(HabitOverview h) =>
+            HabitRules.PaceOf(h.Habit, h.Status, Day) is { Flexible: true, Urgent: false } && h.TodayCount(Day) == 0 && h.Status.IsDueToday && Day >= h.Habit.StartDate;
+        _flexible = current.Where(Waiting).OrderBy(h => h.Status.IsComplete).ToList();
+        _habits = current.Where(h => !Waiting(h))
+            .OrderBy(h => !h.Status.IsDueToday && Day >= h.Habit.StartDate) // rest days last
+            .ThenBy(h => h.Status.IsComplete)                            // done ones sink
             .ToList();
         _habitsDue = _habits.Count(h => h.Status.IsDueToday);
         _habitsDone = _habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete);
-        _bestStreak = _habits.Count == 0 ? 0 : _habits.Max(h => h.Status.Streak);
+        _bestStreak = _habits.Concat(_flexible).Select(h => h.Status.Streak).DefaultIfEmpty(0).Max();
 
         var dayStart = Clock.StartOfDayUtc(Day);
         var dayEnd = Clock.StartOfDayUtc(Day.AddDays(1));

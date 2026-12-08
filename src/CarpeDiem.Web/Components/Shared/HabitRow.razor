@@ -2,7 +2,7 @@
 @inject IClock Clock
 @using CarpeDiem.Core.Rules
 
-<div class="habit @(Status.IsComplete ? "complete" : null) @(!CanAct ? "rest-day" : null) @(Status.Skipped ? "skipped" : null)" style="--habit:@Habit.Color">
+<div class="habit @(Status.IsComplete ? "complete" : null) @(!CanAct ? "rest-day" : null) @(Status.Skipped ? "skipped" : null) @(Pace.Urgent ? "urgent" : null)" style="--habit:@Habit.Color">
     <a class="habit-tile" href="@($"habits/{Habit.Id}")" tabindex="-1" aria-hidden="true">
         <HabitIcon Value="@Habit.Icon" Size="20" />
     </a>
@@ -50,6 +50,18 @@
                 else
                 {
                     @HabitUnits.Describe(Habit)
+                }
+                @if (Pace.Flexible && !Status.IsComplete && !Status.Skipped && Status.IsDueToday)
+                {
+                    <span class="@(Pace.Urgent ? "pace urgent" : "pace")">
+                        @(Pace.Urgent
+                            ? Pace.DaysLeft == 1 ? "last day" : "do it today to stay on track"
+                            : $"{Format.Plural(Pace.DaysLeft, "day")} left")
+                    </span>
+                }
+                @if (Habit.EndDate is { } ends && !BeforeStart)
+                {
+                    <span class="ends" title="Temporary habit">@(ends == Day ? "last day" : ends.DayNumber - Day.DayNumber <= 21 ? $"ends in {Format.Plural(ends.DayNumber - Day.DayNumber, "day")}" : $"until {Format.Short(ends)}")</span>
                 }
                 @if (Status.Streak > 0)
                 {
@@ -128,6 +140,7 @@
     private int DayCount => Overview.TodayCount(Day);
     private bool Single => HabitUnits.IsSingleStep(Habit);
     private bool BeforeStart => Day < Habit.StartDate;
+    private HabitRules.Pace Pace => HabitRules.PaceOf(Habit, Status, Day);
 
     /// <summary>Scheduled days can be checked in, and so can days before the start (to bring over an existing streak).</summary>
     private bool CanAct => Day <= Clock.Today && (Status.IsDueToday || BeforeStart);

@@ -1,0 +1,86 @@
+@inject IJSRuntime JS
+@* Habits under their group headings. Tap a heading to fold the group; folds are remembered on this device. *@
+
+@foreach (var (group, habits) in HabitGroups.Split(Habits))
+{
+    var name = group;
+    var folded = name is not null && _folded.Contains(name);
+    @if (name is not null)
+    {
+        <button type="button" class="group-title @(folded ? "folded" : null)" @onclick="() => Toggle(name)" aria-expanded="@(!folded)">
+            <Icon Name="chevron-right" Size="15" Class="group-chevron" />
+            <span>@name</span>
+            <span class="group-count">@Summary(habits)</span>
+            @if (folded)
+            {
+                <span class="group-dots" aria-hidden="true">
+                    @foreach (var h in habits.Take(8))
+                    {
+                        <span class="habit-dot @(h.Status.IsComplete ? "done" : null)" style="--habit:@h.Habit.Color"></span>
+                    }
+                </span>
+            }
+        </button>
+    }
+    @if (!folded)
+    {
+        <div class="rows habit-cards">
+            @foreach (var overview in habits)
+            {
+                <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Day" ShowWeek="ShowWeek" />
+            }
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<HabitOverview> Habits { get; set; } = [];
+    [Parameter, EditorRequired] public DateOnly Day { get; set; }
+    [Parameter] public bool ShowWeek { get; set; }
+
+    private HashSet<string> _folded = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var folded = await JS.InvokeAsync<string[]>("carpe.foldedGroups");
+            if (folded.Length > 0)
+            {
+                _folded = new HashSet<string>(folded, StringComparer.OrdinalIgnoreCase);
+                StateHasChanged();
+            }
+        }
+        catch (JSException)
+        {
+            // Storage unavailable (private mode): groups simply start open.
+        }
+    }
+
+    private string Summary(IReadOnlyList<HabitOverview> habits)
+    {
+        var due = habits.Count(h => h.Status.IsDueToday);
+        return due == 0 ? $"{habits.Count}" : $"{habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete)}/{due}";
+    }
+
+    private async Task Toggle(string name)
+    {
+        if (!_folded.Remove(name))
+        {
+            _folded.Add(name);
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("carpe.setFoldedGroups", (object)_folded.ToArray());
+        }
+        catch (JSException)
+        {
+        }
+    }
+}
