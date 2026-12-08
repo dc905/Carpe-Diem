@@ -50,7 +50,7 @@
         {
             <p class="empty-line">Nothing on your calendar today.</p>
         }
-        <ScheduleList Events="_events" Now="Clock.Now" />
+        <ScheduleList ShowSource="_calendarCount > 1" Events="_events" Now="Clock.Now" />
     </section>
 }
 
@@ -108,6 +108,7 @@
 @code {
     private IReadOnlyList<HabitOverview> _habits = [];
     private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _events = [];
+    private int _calendarCount;
     private bool _hasCalendar;
     private string? _calendarError;
     private IReadOnlyList<TodoTask> _today = [];
@@ -146,10 +147,11 @@
         _completedToday = (await Tasks.GetCompletionsAsync(Clock.StartOfDayUtc(Today))).Count;
 
         var prefs = await Preferences.GetAsync();
-        _hasCalendar = !string.IsNullOrWhiteSpace(prefs.ExternalCalendarUrl);
+        _calendarCount = prefs.Calendars.Count;
+        _hasCalendar = prefs.Calendars.Count > 0;
         if (_hasCalendar)
         {
-            var result = await Calendar.GetEventsAsync(prefs.ExternalCalendarUrl, Today, Today, Clock.TimeZone);
+            var result = await Calendar.GetAllAsync(prefs.Calendars, Today, Today, Clock.TimeZone);
             _events = result.Events;
             _calendarError = result.Error;
         }

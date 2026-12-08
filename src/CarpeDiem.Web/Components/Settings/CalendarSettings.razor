@@ -6,25 +6,64 @@
 @if (_prefs is not null)
 {
     <section class="card">
-        <div class="card-head"><h2>See your classes and shifts here</h2></div>
+        <div class="card-head"><h2>Your calendars in Carpe Diem</h2><span class="muted">@_prefs.Calendars.Count of @CalendarLink.MaxCount</span></div>
         <p class="card-text">
-            Paste your calendar's private iCal link and its events show up on Today and Upcoming.
-            In Google Calendar: <em>Settings → your calendar → Integrate calendar → Secret address in iCal format</em>.
-            In Apple Calendar (iCloud): share the calendar publicly and copy the <code>webcal://</code> link.
+            Add the private iCal links of your calendars and their events show up on Today and Upcoming, each in its own colour.
         </p>
-        <div class="field-grid">
-            <label class="span-2">
-                <span>Calendar link</span>
-                <input @bind="_prefs.ExternalCalendarUrl" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
-            </label>
-        </div>
-        <div class="card-actions">
-            @if (_message is not null)
+        <details class="howto">
+            <summary>Where do I find the link?</summary>
+            <ul class="steps">
+                <li><strong>Google Calendar</strong> (on a computer): Settings → your calendar → <em>Integrate calendar</em> → <em>Secret address in iCal format</em>.</li>
+                <li><strong>Moodle</strong> (assignment deadlines): Calendar → <em>Export calendar</em> → All events → Get calendar URL.</li>
+                <li><strong>Apple Calendar</strong> (iCloud): share the calendar as a public calendar and copy the <code>webcal://</code> link.</li>
+                <li><strong>Outlook</strong>: Settings → Calendar → <em>Shared calendars</em> → Publish a calendar → ICS link.</li>
+            </ul>
+        </details>
+
+        <div class="rows">
+            @foreach (var cal in _prefs.Calendars)
             {
-                <span class="@(_error ? "error" : "muted")">@_message</span>
+                var status = _status.GetValueOrDefault(cal.Url);
+                <div class="link-row">
+                    <span class="cal-dot" style="background:@cal.Color"></span>
+                    <span class="link-row-text">
+                        @cal.Name
+                        <span class="muted">· @(status ?? HostOf(cal.Url))</span>
+                    </span>
+                    <button class="icon-btn" @onclick="() => Remove(cal)" aria-label="Remove @cal.Name"><Icon Name="trash" Size="16" /></button>
+                </div>
             }
-            <button class="btn primary" @onclick="Save" disabled="@_busy">Save and check</button>
         </div>
+
+        @if (_prefs.Calendars.Count < CalendarLink.MaxCount)
+        {
+            <div class="field-grid">
+                <label>
+                    <span>Name</span>
+                    <input @bind="_newName" placeholder="Classes, Work, Moodle…" maxlength="40" />
+                </label>
+                <label>
+                    <span>Colour</span>
+                    <div class="swatches">
+                        @foreach (var color in CalendarLink.Palette)
+                        {
+                            <button type="button" class="swatch @(color == NewColor ? "on" : null)" style="background:@color" @onclick="() => _newColor = color" aria-label="Colour @color"></button>
+                        }
+                    </div>
+                </label>
+                <label class="span-2">
+                    <span>Calendar link</span>
+                    <input @bind="_newUrl" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
+                </label>
+            </div>
+            <div class="card-actions">
+                @if (_message is not null)
+                {
+                    <span class="@(_error ? "error" : "muted")">@_message</span>
+                }
+                <button class="btn primary" @onclick="Add" disabled="@_busy">@(_busy ? "Checking…" : "Add calendar")</button>
+            </div>
+        }
     </section>
 
     <section class="card">
@@ -53,42 +92,60 @@
 
 @code {
     private UserPreferences? _prefs;
+    private string _newName = string.Empty;
+    private string _newUrl = string.Empty;
+    private string? _newColor;
     private string? _message;
     private bool _error;
     private bool _busy;
+    private readonly Dictionary<string, string> _status = new(StringComparer.OrdinalIgnoreCase);
+
+    private string NewColor => _newColor ?? CalendarLink.Palette.FirstOrDefault(c => _prefs!.Calendars.All(x => x.Color != c)) ?? CalendarLink.Palette[0];
 
     protected override async Task OnInitializedAsync() => _prefs = await Preferences.GetAsync();
 
     private string FeedUrl(string token) => $"{Nav.BaseUri}calendar/{token}.ics";
 
-    private async Task Save()
+    private static string HostOf(string url) => ExternalCalendar.TryNormalize(url, out var uri) ? uri.Host : url;
+
+    private async Task Add()
     {
         _busy = true;
         try
         {
-            if (!string.IsNullOrWhiteSpace(_prefs!.ExternalCalendarUrl) && !ExternalCalendar.TryNormalize(_prefs.ExternalCalendarUrl, out _))
+            if (!ExternalCalendar.TryNormalize(_newUrl, out _))
             {
-                _error = true;
-                _message = "Use an https:// or webcal:// link.";
+                (_error, _message) = (true, "Use an https:// or webcal:// link.");
                 return;
             }
 
+            var link = new CalendarLink(string.IsNullOrWhiteSpace(_newName) ? $"Calendar {_prefs!.Calendars.Count + 1}" : _newName.Trim(), _newUrl.Trim(), NewColor);
+            var result = await Calendar.GetEventsAsync(link.Url, Clock.Today, Clock.Today.AddDays(13), Clock.TimeZone);
+            if (result.Error is not null)
+            {
+                (_error, _message) = (true, result.Error + " Check the link and that the calendar is shared.");
+                return;
+            }
+
+            _prefs!.Calendars.Add(link);
             await Preferences.SaveAsync(_prefs);
-            if (string.IsNullOrWhiteSpace(_prefs.ExternalCalendarUrl))
-            {
-                _error = false;
-                _message = "Calendar removed.";
-                return;
-            }
-
-            var result = await Calendar.GetEventsAsync(_prefs.ExternalCalendarUrl, Clock.Today, Clock.Today.AddDays(13), Clock.TimeZone);
-            _error = result.Error is not null;
-            _message = result.Error ?? $"Connected: {Format.Plural(result.Events.Count, "event")} in the next two weeks.";
+            _prefs = await Preferences.GetAsync();
+            _status[link.Url] = $"{Format.Plural(result.Events.Count, "event")} in the next two weeks";
+            (_error, _message) = (false, $"Added {link.Name}.");
+            (_newName, _newUrl, _newColor) = (string.Empty, string.Empty, null);
         }
         finally
         {
             _busy = false;
         }
+    }
+
+    private async Task Remove(CalendarLink link)
+    {
+        _prefs!.Calendars.RemoveAll(c => c.Url == link.Url);
+        await Preferences.SaveAsync(_prefs);
+        _prefs = await Preferences.GetAsync();
+        (_error, _message) = (false, $"Removed {link.Name}.");
     }
 
     private async Task Reset()

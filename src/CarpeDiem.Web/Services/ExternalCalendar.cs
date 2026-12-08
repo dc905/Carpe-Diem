@@ -1,3 +1,4 @@
+using CarpeDiem.Core.Models;
 using System.Net;
 using System.Net.Sockets;
 using CarpeDiem.Core.Calendar;
@@ -16,6 +17,25 @@ public sealed class ExternalCalendar(IHttpClientFactory httpFactory, IMemoryCach
     private const int MaxBytes = 5 * 1024 * 1024;
 
     public sealed record Result(IReadOnlyList<CalendarEvent> Events, string? Error);
+
+    /// <summary>Events from all of the user's calendars, merged and sorted, each tagged with its calendar's name and colour.</summary>
+    public async Task<Result> GetAllAsync(IReadOnlyList<CalendarLink> calendars, DateOnly from, DateOnly to, TimeZoneInfo zone)
+    {
+        if (calendars.Count == 0)
+        {
+            return new Result([], null);
+        }
+
+        var results = await Task.WhenAll(calendars.Select(async c => (Calendar: c, Result: await GetEventsAsync(c.Url, from, to, zone))));
+        var events = results
+            .SelectMany(r => r.Result.Events.Select(e => e with { Source = r.Calendar.Name, Color = r.Calendar.Color }))
+            .OrderBy(e => !e.AllDay)
+            .ThenBy(e => e.Start)
+            .ToList();
+        var failed = results.Where(r => r.Result.Error is not null).Select(r => r.Calendar.Name).ToList();
+        var error = failed.Count == 0 ? null : $"Couldn't load {Format.JoinNames(failed)} right now.";
+        return new Result(events, error);
+    }
 
     public async Task<Result> GetEventsAsync(string? url, DateOnly from, DateOnly to, TimeZoneInfo zone)
     {

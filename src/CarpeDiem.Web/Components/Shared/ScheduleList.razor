@@ -6,12 +6,16 @@
         {
             <div class="event @(e.End < Now ? "past" : e.Start <= Now ? "now" : null)">
                 <span class="event-time">@(e.AllDay ? "All day" : Format.Time(TimeOnly.FromDateTime(e.Start)))</span>
-                <span class="event-bar"></span>
+                <span class="event-bar" style="@(e.Color is null ? null : $"background:{e.Color}")"></span>
                 <span class="event-text">
                     <span class="event-title">@e.Title</span>
                     @if (!e.AllDay || e.Location is not null)
                     {
-                        <span class="event-meta">@(e.AllDay ? "" : $"until {Format.Time(TimeOnly.FromDateTime(e.End))}")@(e.Location is not null ? (e.AllDay ? "" : " · ") + e.Location : "")</span>
+                        <span class="event-meta">@(e.AllDay ? "" : $"until {Format.Time(TimeOnly.FromDateTime(e.End))}")@(e.Location is not null ? (e.AllDay ? "" : " · ") + e.Location : "")@(ShowSource && e.Source is not null ? " · " + e.Source : "")</span>
+                    }
+                    else if (ShowSource && e.Source is not null)
+                    {
+                        <span class="event-meta">@e.Source</span>
                     }
                 </span>
             </div>
@@ -22,4 +26,7 @@
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> Events { get; set; } = [];
     [Parameter] public DateTime Now { get; set; }
+
+    /// <summary>Show which calendar each event comes from (when there is more than one).</summary>
+    [Parameter] public bool ShowSource { get; set; }
 }

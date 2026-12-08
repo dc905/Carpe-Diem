@@ -37,7 +37,7 @@
                     <span class="muted free-label">Free</span>
                 }
             </div>
-            <ScheduleList Events="events" Now="Clock.Now" />
+            <ScheduleList ShowSource="_calendarCount > 1" Events="events" Now="Clock.Now" />
             <TaskList Items="tasks" Today="Today" ShowDate="false" />
         </div>
     }
@@ -58,6 +58,7 @@
     private List<(DateOnly Date, IReadOnlyList<TodoTask> Tasks)> _days = [];
     private IReadOnlyList<TodoTask> _later = [];
     private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _events = [];
+    private int _calendarCount;
 
     protected override async Task LoadAsync()
     {
@@ -73,7 +74,8 @@
             .ToDictionary(g => g.Key, g => (IReadOnlyList<TodoTask>)g.ToList());
 
         var prefs = await Preferences.GetAsync();
-        _events = (await Calendar.GetEventsAsync(prefs.ExternalCalendarUrl, Today, end, Clock.TimeZone)).Events;
+        _calendarCount = prefs.Calendars.Count;
+        _events = (await Calendar.GetAllAsync(prefs.Calendars, Today, end, Clock.TimeZone)).Events;
 
         _days = Enumerable.Range(0, Days)
             .Select(i => Today.AddDays(i))
