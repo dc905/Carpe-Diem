@@ -126,11 +126,45 @@ namespace CarpeDiem.Data.Migrations
                     b.ToTable("focus_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("CarpeDiem.Core.Models.Friend", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Nickname")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("ShareToken")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "ShareToken")
+                        .IsUnique();
+
+                    b.ToTable("friends", (string)null);
+                });
+
             modelBuilder.Entity("CarpeDiem.Core.Models.Habit", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AutoCheckIn")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<int>("BestStreak")
                         .HasColumnType("integer");
@@ -412,6 +446,11 @@ namespace CarpeDiem.Data.Migrations
                     b.Property<string>("CalendarFeedToken")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Calendars")
+                        .IsRequired()
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)");
 
                     b.Property<TimeOnly?>("EveningCheckInTime")
                         .HasColumnType("time without time zone");
@@ -760,6 +799,15 @@ namespace CarpeDiem.Data.Migrations
                 });
 
             modelBuilder.Entity("CarpeDiem.Core.Models.FocusSession", b =>
+                {
+                    b.HasOne("CarpeDiem.Data.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CarpeDiem.Core.Models.Friend", b =>
                 {
                     b.HasOne("CarpeDiem.Data.AppUser", null)
                         .WithMany()
