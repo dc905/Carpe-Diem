@@ -1,0 +1,30 @@
+@* A friend's shared habits: icon, name, best streak, the last 7 days and the current streak. *@
+<div class="share-list">
+    @foreach (var row in Profile.Habits)
+    {
+        <div class="share-row" style="--habit:@row.Habit.Color">
+            <span class="share-icon">@row.Habit.Icon</span>
+            <div class="share-main">
+                <strong>@row.Habit.Name</strong>
+                <span class="muted">Best @row.Habit.BestStreak · @(row.Status.IsComplete ? "done today ✓" : row.Status.IsDueToday ? "not done yet today" : "not due today")</span>
+                <div class="share-week">
+                    @for (var i = 6; i >= 0; i--)
+                    {
+                        var day = Profile.Today.AddDays(-i);
+                        var done = row.Recent.TryGetValue(day, out var count) && count > 0;
+                        <span class="share-day @(done ? "done" : row.IsSkipped(day) ? "skip" : null)" title="@Format.Short(day)">@day.ToString("ddd")[0]</span>
+                    }
+                </div>
+            </div>
+            <span class="share-streak">🔥 @row.Status.Streak</span>
+        </div>
+    }
+    @if (Profile.Habits.Count == 0)
+    {
+        <p class="muted">No habits are shared yet.</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SharedProfile Profile { get; set; } = default!;
+}

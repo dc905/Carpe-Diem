@@ -3,71 +3,30 @@
 @attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("feeds")]
 @layout CarpeDiem.Web.Components.Account.AuthLayout
 @using Microsoft.AspNetCore.Authorization
-@using CarpeDiem.Data
-@inject AccountLookup Lookup
-@inject IServiceScopeFactory Scopes
+@inject SharedStreaks Shared
 
-<PageTitle>@(_name is null ? "Carpe Diem" : $"{_name}'s streaks · Carpe Diem")</PageTitle>
+<PageTitle>@(_profile is null ? "Carpe Diem" : $"{_profile.Name}'s streaks · Carpe Diem")</PageTitle>
 <HeadContent><meta name="robots" content="noindex, nofollow" /></HeadContent>
 
-@if (_rows is null)
+@if (_profile is null)
 {
     <h1 class="auth-title">Link not found</h1>
     <p class="auth-sub">This share link was turned off or replaced.</p>
 }
 else
 {
-    <h1 class="auth-title">@(_name ?? "A friend")'s streaks</h1>
-    <p class="auth-sub">Shared with you to keep them honest. Updated live, as of @Format.Short(_today).</p>
-    <div class="share-list">
-        @foreach (var row in _rows)
-        {
-            <div class="share-row" style="--habit:@row.Habit.Color">
-                <span class="share-icon">@row.Habit.Icon</span>
-                <div class="share-main">
-                    <strong>@row.Habit.Name</strong>
-                    <span class="muted">Best @row.Habit.BestStreak · @(row.Status.IsComplete ? "done today ✓" : row.Status.IsDueToday ? "not done yet today" : "not due today")</span>
-                    <div class="share-week">
-                        @for (var i = 6; i >= 0; i--)
-                        {
-                            var day = _today.AddDays(-i);
-                            var done = row.Recent.TryGetValue(day, out var count) && count > 0;
-                            <span class="share-day @(done ? "done" : row.IsSkipped(day) ? "skip" : null)" title="@Format.Short(day)">@day.ToString("ddd")[0]</span>
-                        }
-                    </div>
-                </div>
-                <span class="share-streak">🔥 @row.Status.Streak</span>
-            </div>
-        }
-        @if (_rows.Count == 0)
-        {
-            <p class="muted">No habits are shared yet.</p>
-        }
-    </div>
+    <h1 class="auth-title">@_profile.Name's streaks</h1>
+    <p class="auth-sub">Shared with you to keep them honest. Updated live, as of @Format.Short(_profile.Today).</p>
+    <SharedHabitList Profile="_profile" />
+    <a class="btn primary full share-follow" href="friends?add=@Uri.EscapeDataString(Token)">
+        <Icon Name="plus" Size="16" /> Follow @_profile.Name in Carpe Diem
+    </a>
 }
 
 @code {
     [Parameter] public string Token { get; set; } = string.Empty;
 
-    private string? _name;
-    private DateOnly _today;
-    private IReadOnlyList<HabitOverview>? _rows;
+    private SharedProfile? _profile;
 
-    protected override async Task OnInitializedAsync()
-    {
-        if (await Lookup.FindByShareTokenAsync(Token) is not { } account)
-        {
-            return;
-        }
-
-        _name = account.DisplayName;
-        (_today, _rows) = await UserContextOverride.RunAsAsync(Scopes, account, async services =>
-        {
-            var clock = services.GetRequiredService<IClock>();
-            var prefs = await services.GetRequiredService<IPreferencesService>().GetAsync();
-            var shared = prefs.SharedHabitIds.ToHashSet();
-            var overview = await services.GetRequiredService<IHabitService>().GetOverviewAsync(clock.Today);
-            return (clock.Today, (IReadOnlyList<HabitOverview>)overview.Where(o => shared.Contains(o.Habit.Id)).ToList());
-        });
-    }
+    protected override async Task OnInitializedAsync() => _profile = await Shared.LoadAsync(Token);
 }

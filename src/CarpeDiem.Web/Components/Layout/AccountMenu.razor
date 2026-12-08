@@ -12,6 +12,7 @@
                 <strong>@(Current?.DisplayName ?? "Your account")</strong>
                 <span>@Current?.Email</span>
             </div>
+            <a class="menu-item" href="friends" role="menuitem" @onclick="() => _open = false"><Icon Name="user" Size="18" /> Friends</a>
             <a class="menu-item" href="settings" role="menuitem" @onclick="() => _open = false"><Icon Name="settings" Size="18" /> Settings</a>
             <form action="account/logout" method="post" data-enhance="false">
                 <AntiforgeryToken />

@@ -1,0 +1,183 @@
+@page "/friends"
+@inherits LiveComponent
+@inject IFriendService FriendService
+@inject IPreferencesService Preferences
+@inject SharedStreaks Shared
+@inject IServiceProvider Services
+@inject ICurrentUser User
+@inject NavigationManager Nav
+
+<PageTitle>Friends · Carpe Diem</PageTitle>
+
+<header class="page-head">
+    <div>
+        <p class="eyebrow">Accountability</p>
+        <h1>Friends</h1>
+    </div>
+</header>
+
+@if (_board.Count > 1)
+{
+    <section class="card">
+        <div class="card-head"><h2>Leaderboard</h2><span class="muted">current streak days</span></div>
+        <ol class="board">
+            @foreach (var (entry, rank) in _board.Select((e, i) => (e, i + 1)))
+            {
+                <li class="board-row @(entry.IsMe ? "me" : null)">
+                    <span class="board-rank">@(rank switch { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => rank.ToString() })</span>
+                    <span class="avatar small">@Initial(entry.Name)</span>
+                    <span class="board-name">@entry.Name@(entry.IsMe ? " (you)" : null)</span>
+                    <span class="board-today muted">@entry.Profile.DoneToday/@entry.Profile.DueToday today</span>
+                    <span class="board-score">🔥 @entry.Profile.StreakTotal</span>
+                </li>
+            }
+        </ol>
+        @if (_me is { Habits.Count: 0 })
+        {
+            <p class="card-text small">You're at 0 because you don't share any habits yet. <a href="settings?section=sharing">Pick habits to share</a>.</p>
+        }
+    </section>
+}
+
+<section class="card">
+    <div class="card-head"><h2>Add a friend</h2></div>
+    <p class="card-text">Paste the share link a friend sent you. You'll see the habits they chose to share, and they won't see yours unless you send them your link too.</p>
+    <div class="card-actions start">
+        <input class="inline-input wide" @bind="_link" placeholder="https://…/share/…" autocomplete="off" />
+        <button class="btn primary" @onclick="Add" disabled="@_busy"><Icon Name="plus" Size="16" /> Add</button>
+    </div>
+    @if (_message is not null)
+    {
+        <p class="@(_error ? "error" : "muted")">@_message</p>
+    }
+
+    <h3 class="sub-heading">Your link to send them</h3>
+    @if (_shareToken is { } token)
+    {
+        <code class="secret">@($"{Nav.BaseUri}share/{token}")</code>
+    }
+    else
+    {
+        <p class="card-text small">You're not sharing yet. <a href="settings?section=sharing">Create your share link</a> and choose which habits friends can see.</p>
+    }
+</section>
+
+@foreach (var (friend, profile) in _friends)
+{
+    <section class="card">
+        <div class="card-head">
+            <h2><span class="avatar small">@Initial(NameOf(friend, profile))</span> @NameOf(friend, profile)</h2>
+            <button class="icon-btn" @onclick="() => Remove(friend)" aria-label="Remove @NameOf(friend, profile)"><Icon Name="trash" Size="16" /></button>
+        </div>
+        @if (profile is null)
+        {
+            <p class="muted">@NameOf(friend, profile) stopped sharing or made a new link. Ask them for the new one.</p>
+        }
+        else
+        {
+            <SharedHabitList Profile="profile" />
+        }
+    </section>
+}
+
+@if (Loaded && _friends.Count == 0)
+{
+    <div class="empty-state">
+        <p class="empty-emoji">🤝</p>
+        <p>Streaks are easier with someone watching. Send a friend your share link and ask for theirs.</p>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "add")] public string? AddToken { get; set; }
+
+    private sealed record BoardEntry(string Name, SharedProfile Profile, bool IsMe);
+
+    private List<(Friend Friend, SharedProfile? Profile)> _friends = [];
+    private List<BoardEntry> _board = [];
+    private SharedProfile? _me;
+    private string? _shareToken;
+    private string _link = string.Empty;
+    private string? _message;
+    private bool _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(AddToken))
+        {
+            _link = AddToken;
+            await Add();
+            Nav.NavigateTo("friends", replace: true);
+        }
+
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var prefs = await Preferences.GetAsync();
+        _shareToken = prefs.ShareToken;
+        var friends = await FriendService.ListAsync();
+        var profiles = await Task.WhenAll(friends.Select(f => Shared.LoadAsync(f.ShareToken)));
+        _friends = friends.Zip(profiles).Select(p => (p.First, p.Second)).ToList();
+
+        var myName = (User as CurrentUser)?.DisplayName ?? "You";
+        _me = await SharedStreaks.LoadForCurrentAsync(Services, myName);
+        _board = _friends.Where(f => f.Profile is not null)
+            .Select(f => new BoardEntry(NameOf(f.Friend, f.Profile), f.Profile!, false))
+            .Append(new BoardEntry(myName, _me, true))
+            .OrderByDescending(e => e.Profile.StreakTotal)
+            .ThenByDescending(e => e.Profile.DueToday == 0 ? 0 : (double)e.Profile.DoneToday / e.Profile.DueToday)
+            .ToList();
+    }
+
+    private static string NameOf(Friend friend, SharedProfile? profile) => friend.Nickname ?? profile?.Name ?? "Friend";
+
+    private static string Initial(string name) => string.IsNullOrWhiteSpace(name) ? "?" : char.ToUpperInvariant(name.Trim()[0]).ToString();
+
+    private async Task Add()
+    {
+        _busy = true;
+        try
+        {
+            var token = CarpeDiem.Core.Rules.ShareLink.TokenFrom(_link);
+            if (token is null)
+            {
+                (_error, _message) = (true, "That doesn't look like a Carpe Diem share link.");
+                return;
+            }
+
+            if (token == (await Preferences.GetAsync()).ShareToken)
+            {
+                (_error, _message) = (true, "That's your own link. Send it to a friend instead.");
+                return;
+            }
+
+            if (await Shared.LoadAsync(token) is not { } profile)
+            {
+                (_error, _message) = (true, "That link isn't active. Ask your friend for a fresh one.");
+                return;
+            }
+
+            if (await FriendService.AddAsync(token, null) is null)
+            {
+                (_error, _message) = (true, $"{profile.Name} is already on your list.");
+                return;
+            }
+
+            (_error, _message, _link) = (false, $"Added {profile.Name}.", string.Empty);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Remove(Friend friend)
+    {
+        await FriendService.RemoveAsync(friend.Id);
+        await LoadAsync();
+    }
+}
