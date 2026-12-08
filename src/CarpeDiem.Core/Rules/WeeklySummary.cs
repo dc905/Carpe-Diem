@@ -51,7 +51,7 @@ public sealed record WeeklySummary(
 
             if (Insights.IsDayBased(habit))
             {
-                var target = habit.Recurrence.HasSpecificDays ? 1 : habit.TimesPerPeriod;
+                var target = habit.Recurrence.HasSpecificDays && habit.Unit is null ? 1 : habit.TimesPerPeriod;
                 for (var day = weekStart; day <= weekEnd; day = day.AddDays(1))
                 {
                     if (!schedule.IsScheduled(day))

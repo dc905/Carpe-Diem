@@ -44,7 +44,7 @@ public static class ReminderPlanner
                 result.Add(new PlannedReminder(
                     $"habit:{habit.Id}:{today:yyyy-MM-dd}",
                     new PushMessage(
-                        $"{habit.Icon} {habit.Name}",
+                        $"{HabitUnits.TextIcon(habit.Icon)}{habit.Name}",
                         streak > 1 ? $"Keep your {streak}-day streak going." : "A good moment to do it.",
                         $"/habits/{habit.Id}",
                         $"habit-{habit.Id}")));

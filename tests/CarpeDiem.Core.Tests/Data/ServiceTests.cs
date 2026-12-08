@@ -666,6 +666,41 @@ public sealed class ExtraServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Filling_in_days_before_the_start_brings_over_an_existing_streak()
+    {
+        var chess = await Habits().CreateAsync(new Habit { Name = "Chess", StartDate = Today, Group = " Fun ", Unit = null });
+        for (var i = 1; i <= 8; i++)
+        {
+            await Habits().AddCheckInsAsync(chess.Id, Today.AddDays(-i), 1);
+        }
+
+        var stored = await Habits().GetAsync(chess.Id);
+        Assert.Equal(Today.AddDays(-8), stored!.StartDate);
+        Assert.Equal("Fun", stored.Group);
+        Assert.Equal(8, stored.CurrentStreak);
+
+        await Habits().AddCheckInsAsync(chess.Id, Today, 1);
+        Assert.Equal(9, (await Habits().GetAsync(chess.Id))!.CurrentStreak);
+    }
+
+    [Fact]
+    public async Task Measured_habits_keep_their_unit_goal_and_step()
+    {
+        var water = await Habits().CreateAsync(new Habit { Name = "Water", StartDate = Today, Unit = "L", TimesPerPeriod = 2000, Step = 250 });
+        await Habits().AddCheckInsAsync(water.Id, Today, 1500);
+        var status = (await Habits().GetOverviewAsync(Today)).Single(o => o.Habit.Id == water.Id).Status;
+        Assert.Equal(1500, status.Done);
+        Assert.False(status.IsComplete);
+
+        water.Step = 500;
+        await Habits().UpdateAsync(water);
+        await Habits().AddCheckInsAsync(water.Id, Today, 500);
+        var stored = await Habits().GetAsync(water.Id);
+        Assert.Equal(("L", 2000, 500), (stored!.Unit, stored.TimesPerPeriod, stored.Step));
+        Assert.Equal(1, stored.CurrentStreak);
+    }
+
+    [Fact]
     public async Task Habits_linked_to_github_are_listed_for_automatic_check_ins()
     {
         await Habits().CreateAsync(new Habit { Name = "Code", StartDate = Today, AutoCheckIn = "github:@dc905" });

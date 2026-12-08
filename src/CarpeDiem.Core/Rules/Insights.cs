@@ -66,7 +66,7 @@ public static class Insights
                     continue;
                 }
 
-                var target = habit.Recurrence.HasSpecificDays ? 1 : habit.TimesPerPeriod;
+                var target = habit.Recurrence.HasSpecificDays && habit.Unit is null ? 1 : habit.TimesPerPeriod;
                 var done = (entries.GetValueOrDefault(habit.Id) ?? none).GetValueOrDefault(day) >= target;
 
                 overall[day.DayOfWeek] = overall.GetValueOrDefault(day.DayOfWeek, new DayTally(0, 0)).Add(done);

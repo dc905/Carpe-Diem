@@ -68,6 +68,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             habit.Property(h => h.Description).HasMaxLength(2000);
             habit.Property(h => h.Icon).HasMaxLength(16);
             habit.Property(h => h.AutoCheckIn).HasMaxLength(100);
+            habit.Property(h => h.Group).HasMaxLength(40);
+            habit.Property(h => h.Unit).HasMaxLength(16);
+            habit.Property(h => h.Step).HasDefaultValue(1);
             habit.Property(h => h.Color).HasMaxLength(16);
             habit.Property(h => h.Recurrence).HasConversion(recurrence).HasMaxLength(64);
             habit.HasIndex(h => new { h.UserId, h.IsArchived, h.Order });

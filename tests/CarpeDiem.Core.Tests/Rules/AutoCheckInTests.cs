@@ -41,3 +41,42 @@ public class AutoCheckInTests
     [Fact]
     public void Ignores_unexpected_payloads() => Assert.Empty(AutoCheckIn.GitHubActiveDays("""{"message":"Not Found"}""", Montreal));
 }
+
+public class MoreAutoCheckInTests
+{
+    private static readonly TimeZoneInfo Montreal = TimeZoneInfo.FindSystemTimeZoneById("America/Toronto");
+
+    [Theory]
+    [InlineData("chesscom:Hikaru", "chesscom:hikaru")]
+    [InlineData("chesscom:https://www.chess.com/member/MagnusCarlsen", "chesscom:magnuscarlsen")]
+    [InlineData("leetcode:https://leetcode.com/u/dc905/", "leetcode:dc905")]
+    [InlineData("leetcode:dc_905", "leetcode:dc_905")]
+    [InlineData("strava:123", null)]
+    [InlineData("chesscom:no spaces", null)]
+    public void Normalizes_other_providers(string input, string? expected) => Assert.Equal(expected, AutoCheckIn.Normalize(input));
+
+    [Fact]
+    public void Reads_chess_com_games_in_local_time()
+    {
+        // 1765166400 = 2025-12-08 04:00 UTC, still Dec 7 in Montreal; 1765206000 = 2025-12-08 15:00 UTC.
+        const string json = """{"games":[{"end_time":1765166400},{"end_time":1765206000},{"url":"no end"}]}""";
+        Assert.Equal("2025-12-07 2025-12-08", string.Join(' ', AutoCheckIn.ChessComActiveDays(json, Montreal).OrderBy(d => d).Select(d => d.ToString("yyyy-MM-dd"))));
+        Assert.Empty(AutoCheckIn.ChessComActiveDays("""{"code":0,"message":"not found"}""", Montreal));
+    }
+
+    [Fact]
+    public void Reads_leetcode_submission_calendar()
+    {
+        const string json = """{"data":{"matchedUser":{"submissionCalendar":"{\"1765152000\": 3, \"1765238400\": 0}"}}}""";
+        Assert.Equal("2025-12-08", string.Join(' ', AutoCheckIn.LeetCodeActiveDays(json).Select(d => d.ToString("yyyy-MM-dd"))));
+        Assert.Empty(AutoCheckIn.LeetCodeActiveDays("""{"data":{"matchedUser":null}}"""));
+    }
+
+    [Fact]
+    public void Finds_the_provider_and_user()
+    {
+        Assert.Equal("Chess.com", AutoCheckIn.ProviderOf("chesscom:hikaru")!.Name);
+        Assert.Equal("hikaru", AutoCheckIn.UserOf("chesscom:hikaru"));
+        Assert.Null(AutoCheckIn.ProviderOf("strava:1"));
+    }
+}

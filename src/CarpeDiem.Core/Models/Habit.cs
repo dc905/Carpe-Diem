@@ -14,7 +14,7 @@ public sealed class Habit
 
     public string? Description { get; set; }
 
-    /// <summary>An emoji shown next to the habit.</summary>
+    /// <summary>An emoji, or <c>i:name</c> for one of the app's line icons.</summary>
     public string Icon { get; set; } = "✨";
 
     /// <summary>Accent colour as a CSS hex value.</summary>
@@ -35,6 +35,19 @@ public sealed class Habit
     /// See <see cref="Rules.AutoCheckIn"/>.
     /// </summary>
     public string? AutoCheckIn { get; set; }
+
+    /// <summary>Optional group the habit is listed under, e.g. "Morning" or "Health".</summary>
+    public string? Group { get; set; }
+
+    /// <summary>
+    /// What the habit is measured in (see <see cref="Rules.HabitUnits"/>): null for plain check-ins,
+    /// or e.g. "L", "steps", "min". Amounts are stored as whole numbers of the unit's smallest step
+    /// (millilitres for L), and <see cref="TimesPerPeriod"/> is then the goal.
+    /// </summary>
+    public string? Unit { get; set; }
+
+    /// <summary>How much one tap on + adds, in stored units (e.g. 250 for 250 mL).</summary>
+    public int Step { get; set; } = 1;
 
     public bool IsArchived { get; set; }
 

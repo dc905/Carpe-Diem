@@ -116,6 +116,9 @@ public sealed class HabitService(
             existing.IsArchived = clean.IsArchived;
             existing.ReminderTime = clean.ReminderTime;
             existing.AutoCheckIn = clean.AutoCheckIn;
+            existing.Group = clean.Group;
+            existing.Unit = clean.Unit;
+            existing.Step = clean.Step;
 
             // The schedule may have changed, so recount from history.
             var entries = await db.HabitEntries.Where(e => e.HabitId == existing.Id).AsNoTracking().ToListAsync();
@@ -230,6 +233,7 @@ public sealed class HabitService(
             }
             else if (count > 0)
             {
+                ExtendStart(habit, date);
                 entry = new HabitEntry { HabitId = habitId, UserId = habit.UserId, Date = date, Count = count };
                 db.HabitEntries.Add(entry);
                 entries.Add(entry);
@@ -257,6 +261,11 @@ public sealed class HabitService(
         var entry = entries.FirstOrDefault(e => e.Date == date);
         var next = Math.Clamp(change(entry?.Count ?? 0), 0, HabitRules.MaxCheckInsPerDay);
 
+        if (next > 0)
+        {
+            ExtendStart(habit, date);
+        }
+
         if (entry is null && next > 0)
         {
             entry = new HabitEntry { HabitId = habitId, UserId = habit.UserId, Date = date, Count = next };
@@ -276,6 +285,18 @@ public sealed class HabitService(
 
         habit.ApplyStats(Compute(habit, entries, clock.Today));
     });
+
+    /// <summary>
+    /// Filling in a day before the habit started (e.g. a streak you already had elsewhere) moves the start back,
+    /// so those days count. Never into the future.
+    /// </summary>
+    private void ExtendStart(Habit habit, DateOnly date)
+    {
+        if (date < habit.StartDate && date <= clock.Today)
+        {
+            habit.StartDate = date;
+        }
+    }
 
     private IQueryable<Habit> Mine(AppDbContext db)
     {
