@@ -41,8 +41,13 @@ A habit tracker with streaks and a Todoist-style to-do list. Built with C#, Blaz
 - Weekly review: completion, focus time, mood, your weakest habit and suggestions. With an Anthropic API key it's written by Claude (only totals and habit names are sent)
 - Accountability partner: a private link that shows a friend the streaks you choose, nothing else
 
+**Siri and friends**
+- “Hey Siri, add to Carpe Diem…”, “Hey Siri, check in gym”, “Hey Siri, what's left today”: three Shortcuts (setup steps in Settings → Siri) that also work from the Action Button
+- Habits that check themselves in: link a habit to your GitHub username and it's ticked on days you push code
+- Friends: follow people through their share links and compete on a streak leaderboard
+
 **Calendar and import**
-- Your classes and shifts on Today and Upcoming, from your Google or Apple calendar's private iCal link
+- Up to 8 calendars (Google, Apple, Outlook, Moodle deadlines…) on Today and Upcoming, each in its own colour
 - Your tasks in Google Calendar, Apple Calendar or Outlook, through a private subscription link
 - One-click import of your Todoist projects and tasks (priorities, dates, repeats, labels, sub-tasks)
 
@@ -145,6 +150,7 @@ On iPhone, push notifications only work once Carpe Diem is added to the Home Scr
 | `AI__AnthropicApiKey`, `AI__Model` | *(empty)*, `claude-haiku-5-5` | AI weekly review |
 | `Push__Subject` | *(empty)* | Contact for push services, e.g. `mailto:you@example.com` |
 | `Email__ResendApiKey`, `Email__From` | *(empty)* | Password-reset emails |
+| `GitHub__Token` | *(empty)* | Optional GitHub token for automatic check-ins. Without one, GitHub allows 60 lookups an hour, plenty for a few dozen people |
 
 ## Quick-add cheat sheet
 
@@ -204,5 +210,6 @@ Migrations target PostgreSQL and live in `src/CarpeDiem.Data/Migrations`; the ap
 - [x] Focus sessions, app blocking (iPhone Focus) and site blocking (browser extension)
 - [x] Calendar both ways, Todoist import
 - [x] Mood journal, weekly review, accountability sharing
+- [x] Siri and Action Button shortcuts, several calendars, GitHub check-ins, friends leaderboard, offline screen
 - [ ] Native iPhone app (Screen Time API for real app blocking)
 - [ ] Drag-and-drop ordering for tasks
