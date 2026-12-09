@@ -1,4 +1,5 @@
 using CarpeDiem.Core.Models;
+using CarpeDiem.Core.Rules;
 using CarpeDiem.Core.Scheduling;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -66,13 +67,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             habit.ToTable("habits");
             habit.HasKey(h => h.Id);
             habit.Property(h => h.UserId).IsRequired();
-            habit.Property(h => h.Name).HasMaxLength(200).IsRequired();
-            habit.Property(h => h.Description).HasMaxLength(2000);
-            habit.Property(h => h.Icon).HasMaxLength(16);
+            habit.Property(h => h.Name).HasMaxLength(HabitRules.MaxName).IsRequired();
+            habit.Property(h => h.Description).HasMaxLength(HabitRules.MaxDescription);
+            habit.Property(h => h.Icon).HasMaxLength(HabitRules.MaxIcon);
             habit.Property(h => h.AutoCheckIn).HasMaxLength(100);
-            habit.Property(h => h.Group).HasMaxLength(40);
+            habit.Property(h => h.Group).HasMaxLength(HabitRules.MaxGroup);
             habit.HasIndex(h => new { h.UserId, h.EndDate });
-            habit.Property(h => h.Unit).HasMaxLength(16);
+            habit.Property(h => h.Unit).HasMaxLength(HabitRules.MaxUnit);
             habit.Property(h => h.Step).HasDefaultValue(1);
             habit.Property(h => h.Color).HasMaxLength(16);
             habit.Property(h => h.Recurrence).HasConversion(recurrence).HasMaxLength(64);

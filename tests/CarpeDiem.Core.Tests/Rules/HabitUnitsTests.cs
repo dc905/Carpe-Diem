@@ -67,3 +67,49 @@ public class HabitUnitsTests
         Assert.Equal(2, summary.Current); // today isn't done yet, but the streak is still alive
     }
 }
+
+public class FitTests
+{
+    [Fact]
+    public void Cuts_text_without_splitting_emoji()
+    {
+        Assert.Equal("i:person-standing", HabitRules.Fit("i:person-standing", HabitRules.MaxIcon));
+        Assert.Equal("abc", HabitRules.Fit("abcdef", 3));
+        Assert.Equal("ab", HabitRules.Fit("ab👍🏽c", 4)); // the thumbs-up with skin tone is 4 units and doesn't fit after "ab"
+        Assert.Equal("ab👍🏽", HabitRules.Fit("ab👍🏽c", 6));
+    }
+
+    [Fact]
+    public void Every_long_field_fits_its_column()
+    {
+        var habit = HabitRules.Sanitize(new Habit
+        {
+            Name = new string('n', 300), Description = new string('d', 3000), Icon = new string('x', 50),
+            Group = new string('g', 60), Unit = new string('u', 30),
+        });
+        Assert.Equal(HabitRules.MaxName, habit.Name.Length);
+        Assert.Equal(HabitRules.MaxDescription, habit.Description!.Length);
+        Assert.Equal(HabitRules.MaxIcon, habit.Icon.Length);
+        Assert.Equal(HabitRules.MaxGroup, habit.Group!.Length);
+        Assert.Equal(HabitRules.MaxUnit, habit.Unit!.Length);
+    }
+}
+
+public class TaskLimitTests
+{
+    [Fact]
+    public void Long_task_text_and_labels_fit_their_columns()
+    {
+        var task = TaskRules.Sanitize(new TodoTask
+        {
+            Title = new string('t', 900),
+            Description = new string('d', 9000),
+            Labels = Enumerable.Range(0, 100).Select(i => $"label{i}-" + new string('x', 70)).ToList(),
+        });
+        Assert.Equal(TaskRules.MaxTitle, task.Title.Length);
+        Assert.Equal(TaskRules.MaxDescription, task.Description!.Length);
+        Assert.All(task.Labels, l => Assert.True(l.Length <= TaskRules.MaxLabel));
+        Assert.True(string.Join(",", task.Labels).Length <= TaskRules.MaxLabelsTotal);
+        Assert.NotEmpty(task.Labels);
+    }
+}

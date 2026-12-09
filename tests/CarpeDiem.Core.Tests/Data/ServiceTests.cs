@@ -1,3 +1,4 @@
+using CarpeDiem.Core.Rules;
 using CarpeDiem.Core.Abstractions;
 using CarpeDiem.Core.Models;
 using CarpeDiem.Core.Scheduling;
@@ -538,6 +539,8 @@ public sealed class ExtraServiceTests : IDisposable
 
     private HabitService Habits(TestUser? user = null) => new(_db.Factory, user ?? _alice, _clock, _db.Hub);
 
+    private TaskService Tasks() => new(_db.Factory, _alice, _clock, _db.Hub);
+
     [Fact]
     public async Task Journal_saves_and_clears_entries()
     {
@@ -698,6 +701,27 @@ public sealed class ExtraServiceTests : IDisposable
         var stored = await Habits().GetAsync(water.Id);
         Assert.Equal(("L", 2000, 500), (stored!.Unit, stored.TimesPerPeriod, stored.Step));
         Assert.Equal(1, stored.CurrentStreak);
+    }
+
+    [Fact]
+    public async Task Long_text_and_every_line_icon_save_without_errors()
+    {
+        // Postgres enforces column sizes (SQLite doesn't): "i:person-standing" once overflowed the icon column.
+        var habit = await Habits().CreateAsync(new Habit
+        {
+            Name = new string('n', 400), Icon = "i:person-standing", Group = new string('g', 80), Unit = new string('u', 30),
+            Description = new string('d', 3000), StartDate = Today,
+        });
+        Assert.Equal("i:person-standing", (await Habits().GetAsync(habit.Id))!.Icon);
+
+        habit.Icon = "👨‍👩‍👧‍👦🏳️‍🌈🧑🏽‍💻👍🏽" + new string('x', 40);
+        await Habits().UpdateAsync(habit);
+        Assert.True((await Habits().GetAsync(habit.Id))!.Icon.Length <= HabitRules.MaxIcon);
+
+        var task = await Tasks().AddAsync(new TodoTask { Title = new string('t', 900), Description = new string('d', 9000), Labels = [new string('l', 80)] });
+        Assert.Equal(TaskRules.MaxTitle, (await Tasks().GetAsync(task.Id))!.Title.Length);
+        var project = await Tasks().AddProjectAsync(new string('p', 300));
+        Assert.Equal(TaskRules.MaxProjectName, project.Name.Length);
     }
 
     [Fact]

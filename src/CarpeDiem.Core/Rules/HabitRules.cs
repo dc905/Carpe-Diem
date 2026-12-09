@@ -9,23 +9,50 @@ public static class HabitRules
     /// <summary>Upper bound for a day's amount (stored units: 1,000,000 mL, steps, etc.).</summary>
     public const int MaxCheckInsPerDay = 1_000_000;
 
+    /// <summary>Column sizes in the database. Text is cut to fit before saving, so a long value can't fail a save.</summary>
+    public const int MaxName = 200, MaxDescription = 2000, MaxIcon = 32, MaxGroup = 40, MaxUnit = 16;
+
     /// <summary>Trims text and fixes schedule values that don't make sense.</summary>
     public static Habit Sanitize(Habit habit)
     {
-        habit.Name = habit.Name.Trim();
-        habit.Description = string.IsNullOrWhiteSpace(habit.Description) ? null : habit.Description.Trim();
-        habit.Icon = string.IsNullOrWhiteSpace(habit.Icon) ? "✨" : habit.Icon.Trim();
+        habit.Name = Fit(habit.Name.Trim(), MaxName);
+        habit.Description = string.IsNullOrWhiteSpace(habit.Description) ? null : Fit(habit.Description.Trim(), MaxDescription);
+        habit.Icon = string.IsNullOrWhiteSpace(habit.Icon) ? "✨" : Fit(habit.Icon.Trim(), MaxIcon);
         habit.Recurrence = habit.Recurrence.Normalize() with { FromCompletion = false };
         habit.AutoCheckIn = AutoCheckIn.Normalize(habit.AutoCheckIn);
         habit.EndDate = habit.EndDate is { } end && end < habit.StartDate ? habit.StartDate : habit.EndDate;
-        habit.Group = string.IsNullOrWhiteSpace(habit.Group) ? null : habit.Group.Trim()[..Math.Min(habit.Group.Trim().Length, 40)];
-        habit.Unit = string.IsNullOrWhiteSpace(habit.Unit) || habit.Unit.Trim() == "times" ? null : habit.Unit.Trim()[..Math.Min(habit.Unit.Trim().Length, 16)];
+        habit.Group = string.IsNullOrWhiteSpace(habit.Group) ? null : Fit(habit.Group.Trim(), MaxGroup);
+        habit.Unit = string.IsNullOrWhiteSpace(habit.Unit) || habit.Unit.Trim() == "times" ? null : Fit(habit.Unit.Trim(), MaxUnit);
         habit.Color = System.Text.RegularExpressions.Regex.IsMatch(habit.Color ?? string.Empty, "^#[0-9a-fA-F]{6}$") ? habit.Color!.ToLowerInvariant() : "#e2673a";
 
         // Plain habits on specific weekdays are done once per day; measured ones keep their goal (e.g. 60 min on Mon/Wed).
         habit.TimesPerPeriod = habit.Recurrence.HasSpecificDays && habit.Unit is null ? 1 : Math.Clamp(habit.TimesPerPeriod, 1, MaxCheckInsPerDay);
         habit.Step = habit.Unit is null ? 1 : Math.Clamp(habit.Step, 1, habit.TimesPerPeriod);
         return habit;
+    }
+
+    /// <summary>Cuts text to at most <paramref name="max"/> UTF-16 units without splitting an emoji or accented letter.</summary>
+    public static string Fit(string text, int max)
+    {
+        if (text.Length <= max)
+        {
+            return text;
+        }
+
+        var cut = 0;
+        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            var end = elements.ElementIndex + elements.GetTextElement().Length;
+            if (end > max)
+            {
+                break;
+            }
+
+            cut = end;
+        }
+
+        return text[..cut].TrimEnd();
     }
 
     /// <summary>

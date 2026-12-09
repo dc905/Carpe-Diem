@@ -319,7 +319,7 @@ public sealed class TaskService(
             project = new Project
             {
                 UserId = UserId,
-                Name = name.Trim(),
+                Name = HabitRules.Fit(name.Trim(), TaskRules.MaxProjectName),
                 Color = color ?? TaskRules.ProjectPalette[count % TaskRules.ProjectPalette.Length],
                 Order = (await MyProjects(db).MaxAsync(p => (int?)p.Order) ?? -1) + 1,
             };
@@ -335,7 +335,7 @@ public sealed class TaskService(
         {
             var existing = await MyProjects(db).FirstOrDefaultAsync(p => p.Id == project.Id)
                 ?? throw new KeyNotFoundException($"Project {project.Id} not found.");
-            existing.Name = project.Name.Trim();
+            existing.Name = HabitRules.Fit(project.Name.Trim(), TaskRules.MaxProjectName);
             existing.Color = project.Color;
             existing.IsArchived = project.IsArchived;
         });

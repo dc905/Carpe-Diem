@@ -9,16 +9,32 @@ public static class TaskRules
     public static readonly string[] ProjectPalette =
         ["#4f7cac", "#e2673a", "#3d9970", "#9b59b6", "#d4a017", "#c0392b", "#16a085", "#7f8c8d"];
 
+    /// <summary>Column sizes in the database; text is cut to fit before saving.</summary>
+    public const int MaxTitle = 500, MaxDescription = 5000, MaxLabel = 60, MaxLabelsTotal = 1000, MaxProjectName = 120;
+
     /// <summary>Trims text, de-duplicates labels and keeps dates and recurrence consistent.</summary>
     public static TodoTask Sanitize(TodoTask task)
     {
-        task.Title = task.Title.Trim();
-        task.Description = string.IsNullOrWhiteSpace(task.Description) ? null : task.Description.Trim();
-        task.Labels = task.Labels
-            .Select(l => l.Trim().TrimStart('@'))
+        task.Title = HabitRules.Fit(task.Title.Trim(), MaxTitle);
+        task.Description = string.IsNullOrWhiteSpace(task.Description) ? null : HabitRules.Fit(task.Description.Trim(), MaxDescription);
+        var labels = new List<string>();
+        var used = 0;
+        foreach (var label in task.Labels
+            .Select(l => HabitRules.Fit(l.Trim().TrimStart('@'), MaxLabel))
             .Where(l => l.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            // Labels are stored joined in one column; stop before it would overflow.
+            if (used + label.Length + 1 > MaxLabelsTotal)
+            {
+                break;
+            }
+
+            labels.Add(label);
+            used += label.Length + 1;
+        }
+
+        task.Labels = labels;
 
         if (task.DueDate is null)
         {

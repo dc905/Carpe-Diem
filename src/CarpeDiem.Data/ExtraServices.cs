@@ -369,6 +369,7 @@ public sealed class WeeklyReviewStore(IDbContextFactory<AppDbContext> dbFactory,
 
     public async Task SaveAsync(DateOnly weekStart, string text)
     {
+        text = CarpeDiem.Core.Rules.HabitRules.Fit(text, 8000);
         var userId = user.UserId;
         await using var db = await dbFactory.CreateDbContextAsync();
         var review = await db.WeeklyReviews.FirstOrDefaultAsync(r => r.UserId == userId && r.WeekStart == weekStart);
