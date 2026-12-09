@@ -36,7 +36,11 @@
         async function check() {
             try {
                 const response = await fetch("health", { cache: "no-store" });
-                if (response.ok) { location.reload(); return; }
+                if (response.ok) {
+                    // Opened directly by its address: go to the app instead of reloading this page.
+                    if (location.pathname.endsWith("loading.html")) location.replace("./"); else location.reload();
+                    return;
+                }
             } catch { }
             if (Date.now() - started > 120000) {
                 document.getElementById("note").textContent = "The server isn't answering. Check your connection, then pull to refresh.";
