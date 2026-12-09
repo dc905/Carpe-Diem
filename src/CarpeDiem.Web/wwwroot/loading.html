@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)" />
+    <title>Carpe Diem</title>
+    <style>
+        :root { color-scheme: light dark; --bg: #fff; --ink: #121212; --muted: #767676; --line: #ebe9e4; --accent: #ff5b1f; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #0d0d0d; --ink: #f4f4f2; --muted: #8f8f8a; --line: #272725; --accent: #ff7a45; } }
+        html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 16px/1.5 "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; box-sizing: border-box; text-align: center; }
+        .mark { position: relative; width: 84px; height: 84px; border-radius: 26px; background: var(--ink); overflow: hidden; box-shadow: 0 18px 40px rgb(0 0 0 / 18%); }
+        .sun { position: absolute; left: 50%; bottom: 22px; width: 42px; height: 42px; margin-left: -21px; border-radius: 50%; background: var(--accent); clip-path: inset(0 0 50% 0); animation: rise 1.6s cubic-bezier(.4,0,.2,1) infinite alternate; }
+        .horizon { position: absolute; left: 18px; right: 18px; bottom: 21px; height: 4px; border-radius: 4px; background: var(--bg); }
+        .name { margin: 0; font-weight: 800; font-size: 1.3rem; letter-spacing: -0.03em; }
+        .bar { width: 120px; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+        .bar span { display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--accent); animation: slide 1.1s ease-in-out infinite; }
+        .note { margin: 0; max-width: 280px; color: var(--muted); font-size: 0.9rem; opacity: 0; transition: opacity 0.4s; }
+        .note.show { opacity: 1; }
+        @keyframes rise { from { transform: translateY(14px); opacity: .75; } to { transform: translateY(-2px); opacity: 1; } }
+        @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+    </style>
+</head>
+<body>
+    <div class="mark" aria-hidden="true"><span class="sun"></span><span class="horizon"></span></div>
+    <p class="name">Carpe Diem</p>
+    <div class="bar" aria-hidden="true"><span></span></div>
+    <p class="note" id="note" role="status">Waking up the server. After a quiet while this can take up to a minute.</p>
+    <script>
+        // Shown by the service worker when the server is slow to answer (usually because it was asleep).
+        // Check until it answers, then load the page that was asked for.
+        const started = Date.now();
+        setTimeout(() => document.getElementById("note").classList.add("show"), 2500);
+        async function check() {
+            try {
+                const response = await fetch("health", { cache: "no-store" });
+                if (response.ok) { location.reload(); return; }
+            } catch { }
+            if (Date.now() - started > 120000) {
+                document.getElementById("note").textContent = "The server isn't answering. Check your connection, then pull to refresh.";
+                return;
+            }
+            setTimeout(check, 1500);
+        }
+        setTimeout(check, 800);
+    </script>
+</body>
+</html>

@@ -1,18 +1,41 @@
 // Carpe Diem service worker: shows push reminders and opens the app when one is tapped.
-const OFFLINE_CACHE = "carpe-offline-v1";
-const OFFLINE_FILES = ["offline.html", "icon-192.png"];
+const OFFLINE_CACHE = "carpe-offline-v2";
+const OFFLINE_FILES = ["offline.html", "loading.html", "icon-192.png"];
+
+// Pages that must always come straight from the server (sign-in redirects, downloads).
+const PASS_THROUGH = ["/account/", "/signin-", "/extension.zip", "/export", "/calendar/", "/api/"];
+const SLOW_AFTER_MS = 3500;
 
 self.addEventListener("install", (event) => {
     self.skipWaiting();
     event.waitUntil(caches.open(OFFLINE_CACHE).then((cache) => cache.addAll(OFFLINE_FILES)).catch(() => { }));
 });
 
-// Pages always come from the network (the app is live); only when that fails, show a friendly offline screen.
+// Pages always come from the network (the app is live). If the server is slow to answer (it sleeps when idle),
+// show the loading screen while it wakes up; if there's no connection at all, show the offline screen.
 self.addEventListener("fetch", (event) => {
-    if (event.request.mode !== "navigate" || event.request.method !== "GET") return;
-    event.respondWith(fetch(event.request).catch(async () =>
-        (await caches.match("offline.html", { ignoreSearch: true })) || Response.error()));
+    const request = event.request;
+    if (request.mode !== "navigate" || request.method !== "GET") return;
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin || PASS_THROUGH.some((p) => url.pathname.startsWith(p))) return;
+
+    event.respondWith((async () => {
+        const network = fetch(request);
+        const slow = new Promise((resolve) => setTimeout(() => resolve("slow"), SLOW_AFTER_MS));
+        const first = await Promise.race([network.catch(() => "offline"), slow]);
+        if (first === "offline") {
+            return (await caches.match("offline.html", { ignoreSearch: true })) || Response.error();
+        }
+
+        if (first === "slow") {
+            network.catch(() => { }); // keep waking the server in the background
+            return (await caches.match("loading.html", { ignoreSearch: true })) || network;
+        }
+
+        return first;
+    })());
 });
+
 self.addEventListener("activate", (event) => event.waitUntil((async () => {
     for (const key of await caches.keys()) if (key !== OFFLINE_CACHE) await caches.delete(key);
     await self.clients.claim();
