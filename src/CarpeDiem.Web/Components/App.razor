@@ -18,7 +18,16 @@
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 
-<body>
+<body class="@(PageRenderMode is null ? null : "booting")">
+    @if (PageRenderMode is not null)
+    {
+        @* Shown until the page is live (connected and ready for taps); hidden by CarpeDiem.Web.lib.module.js. *@
+        <div id="splash" class="splash" aria-hidden="true">
+            <div class="splash-mark"><span class="splash-sun"></span><span class="splash-horizon"></span></div>
+            <p class="splash-name">Carpe Diem</p>
+            <div class="splash-bar"><span></span></div>
+        </div>
+    }
     <Routes @rendermode="PageRenderMode" />
     <div id="components-reconnect-modal" class="reconnect" role="status" aria-live="polite">
         <span class="reconnect-spinner" aria-hidden="true"></span>
@@ -41,5 +50,5 @@
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/share") ? null : InteractiveServer;
 
-    private static string Assets(string path) => path + "?v=6";
+    private static string Assets(string path) => path + "?v=7";
 }

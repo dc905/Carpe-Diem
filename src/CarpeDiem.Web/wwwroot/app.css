@@ -857,3 +857,26 @@ button.group-title.folded .group-chevron { transform: none; }
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
 .key-ok { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--good); }
 .quick-ends { margin-top: -6px; }
+
+/* ----------------------------------------------------------------- splash */
+/* The sun rises over the horizon while the app connects. */
+
+.splash {
+    position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    background: var(--bg); transition: opacity 0.35s ease, visibility 0.35s;
+}
+.splash.leaving { opacity: 0; visibility: hidden; }
+.splash-mark { position: relative; width: 84px; height: 84px; border-radius: 26px; background: var(--ink); overflow: hidden; box-shadow: 0 18px 40px rgb(0 0 0 / 18%); animation: splash-in 0.5s cubic-bezier(.2,.8,.2,1) both; }
+.splash-sun {
+    position: absolute; left: 50%; bottom: 22px; width: 42px; height: 42px; margin-left: -21px; border-radius: 50%; background: var(--accent);
+    clip-path: inset(0 0 50% 0); animation: sun-rise 1.6s cubic-bezier(.4,0,.2,1) infinite alternate;
+}
+.splash-horizon { position: absolute; left: 18px; right: 18px; bottom: 21px; height: 4px; border-radius: 4px; background: var(--bg); }
+.splash-name { font-weight: 800; font-size: 1.3rem; letter-spacing: -0.03em; color: var(--ink); animation: splash-in 0.5s 0.08s cubic-bezier(.2,.8,.2,1) both; }
+.splash-bar { width: 120px; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.splash-bar span { display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--accent); animation: splash-bar 1.1s ease-in-out infinite; }
+body.booting { overflow: hidden; }
+@keyframes sun-rise { from { transform: translateY(14px); opacity: 0.75; } to { transform: translateY(-2px); opacity: 1; } }
+@keyframes splash-in { from { opacity: 0; transform: translateY(8px) scale(0.96); } }
+@keyframes splash-bar { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+@media (prefers-reduced-motion: reduce) { .splash-sun { animation: none; } .splash-bar span { animation: none; width: 100%; opacity: 0.5; } }
