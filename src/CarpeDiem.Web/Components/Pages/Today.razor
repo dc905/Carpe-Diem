@@ -5,6 +5,8 @@
 @inject HabitEditorState HabitEditor
 @inject ICurrentUser User
 @inject IPreferencesService Preferences
+@inject IFocusService Focus
+@inject IJournalService Journal
 @inject ExternalCalendar Calendar
 
 <PageTitle>@(IsToday ? "Today" : Format.LongDate(Day)) · Carpe Diem</PageTitle>
@@ -12,7 +14,7 @@
 <header class="page-head day-head-bar">
     <div>
         <p class="eyebrow">@(IsToday ? Greeting : Day == Today.AddDays(-1) ? "Yesterday" : "Looking back")</p>
-        <h1>@Format.LongDate(Day)</h1>
+        <h1>@(IsToday ? "Today" : Format.LongDate(Day))</h1>
     </div>
     <div class="day-nav">
         <a class="icon-btn" href="@DayLink(Day.AddDays(-1))" aria-label="Previous day"><Icon Name="chevron-left" Size="20" /></a>
@@ -43,27 +45,41 @@
 
 @if (Loaded)
 {
-    <section class="summary" aria-label="Today's progress">
-        <div class="summary-figure">
-            <span class="big-number">@_done<small>/@_total</small></span>
-            <span class="summary-label">@(_total == 0 ? "Nothing planned yet" : _done == _total ? "All done. Carpe diem." : IsToday ? "done today" : "done that day")</span>
+    @* 1. The day at a glance: how far along, and the one thing worth knowing right now. *@
+    <section class="hero @(_total > 0 && _done == _total ? "all-done" : null)" aria-label="Your day">
+        <div class="hero-ring">
+            <ProgressRing Progress="@(_total == 0 ? 0 : (double)_done / _total)" Size="96" Color="var(--accent)" />
+            @if (_total > 0 && _done < _total)
+            {
+                <span class="hero-percent">@(100 * _done / _total)<small>%</small></span>
+            }
         </div>
-        @if (_habitsDue > 0)
-        {
-            <div class="habit-dots" aria-hidden="true">
-                @foreach (var h in _habits.Where(h => h.Status.IsDueToday))
+        <div class="hero-text">
+            <h2>@Headline</h2>
+            @if (Nudge is { } nudge)
+            {
+                <p class="hero-nudge" style="@(nudge.Color is null ? null : $"--habit:{nudge.Color}")">
+                    <Icon Name="@nudge.Icon" Size="16" /> <span>@nudge.Text</span>
+                </p>
+            }
+            <div class="hero-chips">
+                @if (_bestStreak > 0)
                 {
-                    <span class="habit-dot @(h.Status.IsComplete ? "done" : null)" style="--habit:@h.Habit.Color" title="@h.Habit.Name"></span>
+                    <span class="hero-chip"><Icon Name="flame" Size="14" /> Best @_bestStreak</span>
+                }
+                @if (_completedToday > 0)
+                {
+                    <span class="hero-chip"><Icon Name="check" Size="14" /> @Format.Plural(_completedToday, "task") done</span>
+                }
+                @if (_focusMinutes >= 1)
+                {
+                    <span class="hero-chip"><Icon Name="timer" Size="14" /> @FocusLabel focus</span>
+                }
+                @if (_mood is { } mood)
+                {
+                    <span class="hero-chip">@DailyEntry.MoodEmoji[mood - 1] @DailyEntry.MoodNames[mood - 1]</span>
                 }
             </div>
-        }
-        <div class="summary-stats">
-            <div><strong>@_habitsDone/@_habitsDue</strong><span>Habits</span></div>
-            <div><strong>@_completedToday</strong><span>Tasks done</span></div>
-            <div><strong>@_bestStreak</strong><span>Best streak</span></div>
-        </div>
-        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="@_total" aria-valuenow="@_done">
-            <span style="width:@(_total == 0 ? 0 : 100 * _done / _total)%"></span>
         </div>
     </section>
 }
@@ -73,30 +89,78 @@
     <QuickAdd AllowModeSwitch DefaultDue="Today" />
 }
 
-@if (_hasCalendar && IsToday)
+@* 2. What's coming up for the rest of today: classes, timed tasks, habit reminders. *@
+@if (IsToday && Loaded && (_agenda.Count > 0 || _allDay.Count > 0 || _calendarError is not null))
 {
-    <section class="card">
+    <section class="card agenda-card">
         <div class="card-head">
-            <h2>Schedule</h2>
-            @if (_calendarError is not null)
+            <h2>Up next</h2>
+            @if (_events.Count > 0)
             {
-                <span class="muted">@_calendarError</span>
+                <button class="card-link" @onclick="() => _showFullDay = !_showFullDay">@(_showFullDay ? "Hide day" : "Whole day")</button>
             }
         </div>
-        @if (_events.Count == 0 && _calendarError is null)
+        @if (_calendarError is not null)
         {
-            <p class="empty-line">Nothing on your calendar today.</p>
+            <p class="muted">@_calendarError</p>
         }
-        <ScheduleList ShowSource="_calendarCount > 1" Events="_events" Now="Clock.Now" />
+        @if (_allDay.Count > 0)
+        {
+            <div class="allday">
+                @foreach (var e in _allDay)
+                {
+                    <span class="allday-chip" style="--habit:@(e.Color ?? "var(--p3)")">@e.Title</span>
+                }
+            </div>
+        }
+        @if (_showFullDay)
+        {
+            <ScheduleList ShowSource="_calendarCount > 1" Events="_events" Now="Clock.Now" />
+        }
+        else
+        {
+            <ol class="agenda">
+                @foreach (var item in _agenda.Take(_showAllAgenda ? 20 : 4))
+                {
+                    var now = item.Start <= Clock.Now && (item.End ?? item.Start) > Clock.Now;
+                    var late = !now && item.Start < Clock.Now;
+                    <li class="agenda-item @(now ? "now" : null) @(late ? "late" : null)" style="--habit:@(item.Color ?? "var(--p3)")">
+                        <span class="agenda-when">@WhenLabel(item, now, late)</span>
+                        <span class="agenda-bar"></span>
+                        <span class="agenda-text">
+                            <span class="agenda-title"><Icon Name="@item.Icon" Size="14" /> @item.Title</span>
+                            @if (item.Meta is not null)
+                            {
+                                <span class="agenda-meta">@item.Meta</span>
+                            }
+                        </span>
+                    </li>
+                }
+            </ol>
+            @if (_agenda.Count > 4)
+            {
+                <button class="card-link more-link" @onclick="() => _showAllAgenda = !_showAllAgenda">
+                    @(_showAllAgenda ? "Show less" : $"{_agenda.Count - 4} more later today")
+                </button>
+            }
+        }
     </section>
 }
 
+@* 3. Habits still to do; finished ones fold away so what's left stands out. *@
 <section class="card">
     <div class="card-head">
         <h2>Habits</h2>
-        <a class="card-link" href="habits">See all</a>
+        @if (_habitsDue > 0)
+        {
+            <span class="muted">@_habitsDone of @_habitsDue done</span>
+        }
+        else
+        {
+            <a class="card-link" href="habits">See all</a>
+        }
     </div>
-    @if (Loaded && _habits.Count == 0 && _flexible.Count == 0)
+    @if (Loaded && _pending.Count == 0 && _completed.Count == 0 && _flexible.Count == 0 && _resting.Count == 0)
     {
         <div class="empty-block">
             <p>No habits yet. Switch the bar above to <strong>Habit</strong> and try <code>Read 20 min every day</code>.</p>
@@ -105,12 +169,17 @@
     }
     else
     {
-        <HabitGroupList Habits="_habits" Day="Day" />
+        @if (Loaded && _pending.Count == 0 && _completed.Count > 0)
+        {
+            <p class="all-clear"><Icon Name="sparkles" Size="18" /> Every habit for @(IsToday ? "today" : "that day") is done.</p>
+        }
+        <HabitGroupList Habits="_pending" Day="Day" />
+
         @if (_flexible.Count > 0)
         {
             <div class="flex-head">
                 <h3>Any day this @FlexiblePeriod</h3>
-                <span class="muted">Shows up above when it can't wait</span>
+                <span class="muted">Moves up when it can't wait</span>
             </div>
             <div class="rows habit-cards">
                 @foreach (var overview in _flexible)
@@ -119,33 +188,67 @@
                 }
             </div>
         }
+
+        @if (_completed.Count > 0)
+        {
+            <button class="fold-row" @onclick="() => _showDone = !_showDone" aria-expanded="@_showDone">
+                <Icon Name="chevron-right" Size="15" Class="@(_showDone ? "rotate" : null)" />
+                <span>Done · @_completed.Count</span>
+                <span class="group-dots" aria-hidden="true">
+                    @foreach (var h in _completed.Take(10))
+                    {
+                        <span class="habit-dot done" style="--habit:@h.Habit.Color"></span>
+                    }
+                </span>
+            </button>
+            @if (_showDone)
+            {
+                <div class="rows habit-cards">
+                    @foreach (var overview in _completed)
+                    {
+                        <HabitRow @key="overview.Habit.Id" Overview="overview" Today="Day" />
+                    }
+                </div>
+            }
+        }
+
+        @if (_resting.Count > 0)
+        {
+            <p class="resting-line">Rest day for @Format.JoinNames(_resting.Select(h => h.Habit.Name).ToList()).</p>
+        }
     }
 </section>
 
-@if (IsToday && _overdue.Count > 0)
+@if (IsToday && Loaded && Clock.Now.Hour >= 17)
+{
+    <JournalCard @key="Day" Date="Day" />
+}
+
+@* 4. Tasks: anything overdue first, then today's. *@
+@if (IsToday)
 {
     <section class="card">
         <div class="card-head">
-            <h2 class="overdue-title">Overdue</h2>
-            <button class="card-link" @onclick="RescheduleOverdue">Move all to today</button>
+            <h2>Tasks</h2>
+            <a class="card-link" href="upcoming">Upcoming</a>
         </div>
-        <TaskList Items="_overdue" Today="Today" />
+        @if (_overdue.Count > 0)
+        {
+            <div class="overdue-bar">
+                <span><Icon Name="alert" Size="15" /> @Format.Plural(_overdue.Count, "overdue task")</span>
+                <button class="btn small" @onclick="RescheduleOverdue">Move all to today</button>
+            </div>
+            <TaskList Items="_overdue" Today="Today" />
+        }
+        @if (Loaded)
+        {
+            <TaskList Items="_today" Today="Today" ShowDate="false"
+                      Empty="@(_overdue.Count > 0 ? null : _completedToday > 0 ? "All clear. Enjoy the rest of your day." : "Nothing due today. Add something above.")" />
+        }
     </section>
 }
 
-<section class="card @(IsToday ? null : "hidden")">
-    <div class="card-head">
-        <h2>Tasks</h2>
-        <a class="card-link" href="upcoming">Upcoming</a>
-    </div>
-    @if (Loaded)
-    {
-        <TaskList Items="_today" Today="Today" ShowDate="false"
-                  Empty="@(_completedToday > 0 ? "All clear. Enjoy the rest of your day." : "Nothing due today. Add something above.")" />
-    }
-</section>
-
-@if (Loaded)
+@if (Loaded && !(IsToday && Clock.Now.Hour >= 17))
 {
     <JournalCard @key="Day" Date="Day" />
 }
@@ -154,6 +257,21 @@
     [SupplyParameterFromQuery(Name = "day")] public string? DayParam { get; set; }
 
     private IReadOnlyList<HabitOverview> _habits = [];
+    private IReadOnlyList<HabitOverview> _pending = [];
+    private IReadOnlyList<HabitOverview> _completed = [];
+    private IReadOnlyList<HabitOverview> _resting = [];
+    private IReadOnlyList<AgendaItem> _agenda = [];
+    private IReadOnlyList<CarpeDiem.Core.Calendar.CalendarEvent> _allDay = [];
+    private double _focusMinutes;
+    private int? _mood;
+    private bool _showDone;
+    private bool _showFullDay;
+    private bool _showAllAgenda;
+
+    /// <summary>Something on today's timeline: a calendar event, a task with a time, or a habit reminder.</summary>
+    private sealed record AgendaItem(DateTime Start, DateTime? End, string Title, string Icon, string? Meta, string? Color);
+
+    private sealed record HeroNudge(string Icon, string Text, string? Color = null);
 
     /// <summary>"3× per week" and similar habits that don't need doing today (yet).</summary>
     private IReadOnlyList<HabitOverview> _flexible = [];
@@ -180,6 +298,84 @@
     private int _done;
     private int _total;
 
+    private string Headline => !IsToday
+        ? _habitsDue == 0 ? "Nothing was due that day" : $"{_habitsDone} of {Format.Plural(_habitsDue, "habit")} done"
+        : _total == 0 ? "A clean slate"
+        : _done == _total ? "All done. Carpe diem."
+        : $"{_total - _done} left today";
+
+    /// <summary>The one most useful thing to know right now, in order of what's most at stake.</summary>
+    private HeroNudge? Nudge
+    {
+        get
+        {
+            if (!IsToday)
+            {
+                return null;
+            }
+
+            if (_total == 0)
+            {
+                return new("plus", "Add a habit or a task below to plan your day.");
+            }
+
+            // A streak that ends tonight if nothing happens.
+            var atRisk = _pending.Where(h => h.Status.IsDueToday && h.Status.Streak >= 2).MaxBy(h => h.Status.Streak);
+            if (atRisk is not null)
+            {
+                return new("flame", $"Keep your {atRisk.Status.Streak}-{PeriodWord(atRisk)} {atRisk.Habit.Name} streak alive.", atRisk.Habit.Color);
+            }
+
+            var urgent = _pending.FirstOrDefault(h => HabitRules.PaceOf(h.Habit, h.Status, Day).Urgent);
+            if (urgent is not null)
+            {
+                return new("alert", $"{urgent.Habit.Name} needs to happen today to stay on track.", urgent.Habit.Color);
+            }
+
+            var next = _agenda.FirstOrDefault(a => a.Start >= Clock.Now);
+            if (next is not null && next.Start - Clock.Now < TimeSpan.FromHours(3))
+            {
+                var when = WhenLabel(next, false, false);
+                return new("calendar", $"Next: {next.Title}, {char.ToLowerInvariant(when[0])}{when[1..]}.", next.Color);
+            }
+
+            if (_overdue.Count > 0)
+            {
+                return new("alert", $"{Format.Plural(_overdue.Count, "overdue task")} waiting. Move them to today or get one done.");
+            }
+
+            if (_done == _total)
+            {
+                return new("sparkles", Clock.Now.Hour >= 17 ? "Take a minute for tonight's journal below." : "Enjoy the rest of your day.");
+            }
+
+            return Clock.Now.Hour >= 20 && _pending.Count > 0
+                ? new("moon", $"Evening check: {Format.JoinNames(_pending.Take(3).Select(h => h.Habit.Name).ToList())} still to do.")
+                : null;
+        }
+    }
+
+    private static string PeriodWord(HabitOverview h) => h.Status.Period.Days switch
+    {
+        <= 1 => "day",
+        <= 7 => "week",
+        <= 31 => "month",
+        _ => "period",
+    };
+
+    private string FocusLabel => _focusMinutes >= 60 ? $"{_focusMinutes / 60:0.#} h" : $"{_focusMinutes:0} min";
+
+    private string WhenLabel(AgendaItem item, bool now, bool late)
+    {
+        if (now)
+        {
+            return "Now";
+        }
+
+        var minutes = (item.Start - Clock.Now).TotalMinutes;
+        return late ? Format.Time(TimeOnly.FromDateTime(item.Start)) : minutes < 60 ? $"In {Math.Max(1, (int)Math.Ceiling(minutes))} min" : $"At {Format.Time(TimeOnly.FromDateTime(item.Start))}";
+    }
+
     private string Greeting
     {
         get
@@ -204,6 +400,13 @@
             .OrderBy(h => !h.Status.IsDueToday && Day >= h.Habit.StartDate) // rest days last
             .ThenBy(h => h.Status.IsComplete)                            // done ones sink
             .ToList();
+        // Still to do (at-risk streaks first), done, and resting today.
+        bool Actionable(HabitOverview h) => h.Status.IsDueToday || Day < h.Habit.StartDate;
+        _pending = _habits.Where(h => Actionable(h) && !h.Status.IsComplete)
+            .OrderByDescending(h => h.Status.IsDueToday && h.Status.Streak >= 2 ? h.Status.Streak : 0)
+            .ToList();
+        _completed = _habits.Where(h => Actionable(h) && h.Status.IsComplete).ToList();
+        _resting = _habits.Where(h => !Actionable(h)).ToList();
         _habitsDue = _habits.Count(h => h.Status.IsDueToday);
         _habitsDone = _habits.Count(h => h.Status.IsDueToday && h.Status.IsComplete);
         _bestStreak = _habits.Concat(_flexible).Select(h => h.Status.Streak).DefaultIfEmpty(0).Max();
@@ -236,12 +439,42 @@
         var prefs = await Preferences.GetAsync();
         _calendarCount = prefs.Calendars.Count;
         _hasCalendar = prefs.Calendars.Count > 0;
-        if (_hasCalendar)
+        if (_hasCalendar && IsToday)
         {
             var result = await Calendar.GetAllAsync(prefs.Calendars, Today, Today, Clock.TimeZone);
             _events = result.Events;
             _calendarError = result.Error;
         }
+
+        _focusMinutes = (await Focus.GetSinceAsync(dayStart)).Where(f => f.StartedAt < dayEnd).Sum(f => f.Minutes(Clock.UtcNow));
+        _mood = (await Journal.GetAsync(Day))?.Mood is { } m and >= 1 and <= 5 ? m : null;
+
+        // The rest of today on one timeline: what's on now or later, plus timed tasks and reminders not done yet.
+        var agenda = new List<AgendaItem>();
+        if (IsToday)
+        {
+            foreach (var e in _events.Where(e => !e.AllDay && e.End > Clock.Now))
+            {
+                agenda.Add(new(e.Start, e.End, e.Title, "calendar", Format.JoinNames(new[] { e.Location, _calendarCount > 1 ? e.Source : null }.OfType<string>().ToList()) is { Length: > 0 } meta ? meta : null, e.Color));
+            }
+
+            foreach (var t in _overdue.Concat(_today).Where(t => t.DueDate == Today && t.DueTime is not null))
+            {
+                agenda.Add(new(Today.ToDateTime(t.DueTime!.Value), null, t.Title, "check", "Task", null));
+            }
+
+            foreach (var h in _pending.Where(h => h.Habit.ReminderTime is not null && h.Status.IsDueToday))
+            {
+                var at = Today.ToDateTime(h.Habit.ReminderTime!.Value);
+                if (at >= Clock.Now.AddHours(-1))
+                {
+                    agenda.Add(new(at, null, h.Habit.Name, "bell", "Habit reminder", h.Habit.Color));
+                }
+            }
+        }
+
+        _agenda = agenda.OrderBy(a => a.Start).ToList();
+        _allDay = _events.Where(e => e.AllDay).ToList();
 
         _done = _habitsDone + _completedToday;
         _total = _habitsDue + _completedToday + _today.Count + _overdue.Count;
