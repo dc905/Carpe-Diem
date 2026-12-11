@@ -50,5 +50,5 @@
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.Request.Path.StartsWithSegments("/account") || HttpContext.Request.Path.StartsWithSegments("/share") ? null : InteractiveServer;
 
-    private static string Assets(string path) => path + "?v=7";
+    private static string Assets(string path) => path + "?v=8";
 }

@@ -880,3 +880,49 @@ body.booting { overflow: hidden; }
 @keyframes splash-in { from { opacity: 0; transform: translateY(8px) scale(0.96); } }
 @keyframes splash-bar { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
 @media (prefers-reduced-motion: reduce) { .splash-sun { animation: none; } .splash-bar span { animation: none; width: 100%; opacity: 0.5; } }
+
+/* ------------------------------------------------------------- home v2 */
+
+.hero {
+    display: flex; align-items: center; gap: 22px; padding: 22px 24px; margin-bottom: 16px; border-radius: var(--radius);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 62%);
+    box-shadow: var(--shadow);
+}
+.hero.all-done { background: linear-gradient(135deg, color-mix(in srgb, var(--good) 14%, var(--surface)), var(--surface) 62%); }
+.hero-ring { position: relative; flex: none; display: grid; place-items: center; }
+.hero-ring .ring-track { stroke-width: 2.6; }
+.hero-ring .ring-fill { stroke-width: 3.2; }
+.hero-percent { position: absolute; font-size: 1.55rem; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.hero-percent small { font-size: 0.55em; color: var(--muted); margin-left: 1px; }
+.hero-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.hero-text h2 { font-size: 1.45rem; letter-spacing: -0.03em; }
+.hero-nudge { display: flex; align-items: flex-start; gap: 7px; font-weight: 600; color: var(--ink-2); line-height: 1.35; }
+.hero-nudge .icon { flex: none; margin-top: 2px; color: var(--habit, var(--accent)); }
+.hero-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.hero-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 0.8rem; font-weight: 650; color: var(--ink-2); }
+.hero-chip .icon { color: var(--accent); }
+@media (max-width: 480px) { .hero { gap: 16px; padding: 18px; } .hero-text h2 { font-size: 1.25rem; } }
+
+.agenda { list-style: none; margin: 0; padding: 2px 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.agenda-item { display: grid; grid-template-columns: 78px 4px 1fr; gap: 12px; align-items: stretch; padding: 7px 0; }
+.agenda-when { font-size: 0.84rem; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; padding-top: 1px; }
+.agenda-bar { border-radius: 4px; background: var(--habit); opacity: 0.85; }
+.agenda-text { display: flex; flex-direction: column; min-width: 0; }
+.agenda-title { display: flex; align-items: center; gap: 6px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-title .icon { color: var(--habit); flex: none; }
+.agenda-meta { font-size: 0.82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-item.now { background: color-mix(in srgb, var(--habit) 10%, transparent); border-radius: 12px; padding-left: 8px; margin-left: -8px; }
+.agenda-item.now .agenda-when { color: var(--accent); }
+.agenda-item.late .agenda-when { color: var(--bad); }
+.allday { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 8px; }
+.allday-chip { padding: 4px 10px; border-radius: 999px; font-size: 0.82rem; font-weight: 650; background: color-mix(in srgb, var(--habit) 14%, var(--surface)); color: var(--ink); }
+.more-link { padding: 0 0 12px; }
+
+.all-clear { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; font-weight: 650; color: var(--good); }
+.fold-row { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 10px 2px; margin-top: 6px; font: inherit; font-weight: 650; color: var(--muted); cursor: pointer; }
+.fold-row:hover { color: var(--ink); }
+.fold-row .icon.rotate { transform: rotate(90deg); }
+.fold-row .icon { transition: transform 0.2s; }
+.resting-line { color: var(--muted); font-size: 0.86rem; padding: 4px 2px 12px; }
+.overdue-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin: 2px 0 4px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 9%, var(--surface)); color: var(--bad); font-weight: 650; font-size: 0.9rem; }
+.overdue-bar span { display: inline-flex; align-items: center; gap: 6px; }
