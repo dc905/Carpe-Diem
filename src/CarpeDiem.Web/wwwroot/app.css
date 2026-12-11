@@ -926,3 +926,16 @@ body.booting { overflow: hidden; }
 .resting-line { color: var(--muted); font-size: 0.86rem; padding: 4px 2px 12px; }
 .overdue-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin: 2px 0 4px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 9%, var(--surface)); color: var(--bad); font-weight: 650; font-size: 0.9rem; }
 .overdue-bar span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ------------------------------------------------------- home, simple */
+
+.day-progress { display: flex; flex-direction: column; gap: 8px; margin: 4px 2px 18px; }
+.day-progress-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--ink-2); }
+.day-progress-row strong { color: var(--ink); font-weight: 700; }
+.day-progress-row .muted { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.day-progress .progress { height: 5px; }
+.sub-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 2px 2px; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.sub-head:first-child { margin-top: 4px; }
+.overdue-label { color: var(--bad); }
+.sub-head .card-link { text-transform: none; letter-spacing: 0; font-size: 0.86rem; }
+.all-clear { padding: 10px 0 4px; font-weight: 600; color: var(--muted); }
